@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS leased_line (
   remark TEXT,
   ipv4_address TEXT,
   ipv6_address TEXT,
+  ipv4_mask TEXT,
+  ipv4_gateway TEXT,
+  ipv6_prefix TEXT,
+  ipv6_gateway TEXT,
+  dns_servers TEXT,
   import_batch_id TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP

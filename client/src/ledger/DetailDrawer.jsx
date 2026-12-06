@@ -14,7 +14,12 @@ const editableKeys = [
   'customer_contact',
   'customer_phone',
   'ipv4_address',
-  'ipv6_address'
+  'ipv4_mask',
+  'ipv4_gateway',
+  'ipv6_address',
+  'ipv6_prefix',
+  'ipv6_gateway',
+  'dns_servers'
 ];
 
 // What the imported ledger says about the line, shown as it is (it changes only on import).
@@ -82,10 +87,15 @@ const sections = [
   },
   {
     title: '网络信息',
-    note: '可填多个地址，用逗号或空格分隔，可带掩码位数，如 10.1.1.1/30',
+    note: '地址和 DNS 可填多个，用逗号或空格分隔',
     fields: [
-      ['ipv4_address', 'IPv4 地址', 'ip'],
-      ['ipv6_address', 'IPv6 地址', 'ip']
+      ['ipv4_address', 'IPv4 地址', 'ip', '如 10.1.1.2'],
+      ['ipv4_mask', 'IPv4 子网掩码', 'ip', '如 255.255.255.252 或 /30'],
+      ['ipv4_gateway', 'IPv4 网关', 'ip', '如 10.1.1.1'],
+      ['ipv6_address', 'IPv6 地址', 'ip', '如 240e:1::2'],
+      ['ipv6_prefix', 'IPv6 前缀长度', 'ip', '如 64'],
+      ['ipv6_gateway', 'IPv6 网关', 'ip', '如 240e:1::1'],
+      ['dns_servers', 'DNS', 'ip', '如 114.114.114.114 223.5.5.5']
     ]
   },
   {
@@ -226,9 +236,9 @@ export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) 
     }
   }
 
-  function renderField([key, label, type]) {
+  function renderField([key, label, type, placeholder]) {
     if (type === 'ip') {
-      return <label key={key}>{label}<input inputMode="url" autoCapitalize="off" spellCheck={false} maxLength={500} value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} /></label>;
+      return <label key={key}>{label}<input inputMode="url" autoCapitalize="off" spellCheck={false} maxLength={500} placeholder={placeholder} value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} /></label>;
     }
     if (type === 'textarea') {
       return <label key={key}>{label}<textarea value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} /></label>;

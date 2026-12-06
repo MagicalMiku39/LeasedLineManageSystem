@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { db, dbPath, nowIso } from './lib/db.js';
 import { createBackupRouter, createBackupService } from './lib/backup.js';
 import { editableFields } from './lib/field-map.js';
-import { cleanAddresses, ipFields } from './lib/ip-address.js';
+import { ipFields } from './lib/ip-address.js';
 import { importExcel } from './lib/import-excel.js';
 import { lastImportAt, listBatchChanges, listLineChanges } from './lib/ledger-changes.js';
 import {
@@ -230,7 +230,12 @@ const manualLedgerColumns = [
   'ledger_status',
   'remark',
   'ipv4_address',
+  'ipv4_mask',
+  'ipv4_gateway',
   'ipv6_address',
+  'ipv6_prefix',
+  'ipv6_gateway',
+  'dns_servers',
   'updated_at'
 ];
 
@@ -366,9 +371,9 @@ export function buildLedgerWhere(query) {
       group_code LIKE ? OR group_name LIKE ? OR group_product_code LIKE ? OR
       group_user_name LIKE ? OR group_product_account_id LIKE ? OR product_name LIKE ? OR
       manager_name LIKE ? OR a_end_address LIKE ? OR z_end_address LIKE ? OR
-      ipv4_address LIKE ? OR ipv6_address LIKE ?
+      ipv4_address LIKE ? OR ipv6_address LIKE ? OR ipv4_gateway LIKE ? OR ipv6_gateway LIKE ?
     )`);
-    params.push(...Array(11).fill(keyword));
+    params.push(...Array(13).fill(keyword));
   }
 
   const exactFilters = {
@@ -585,7 +590,12 @@ const exportColumns = [
   ['台账状态', 'ledger_status'],
   ['备注', 'remark'],
   ['IPv4地址', 'ipv4_address'],
-  ['IPv6地址', 'ipv6_address']
+  ['IPv4子网掩码', 'ipv4_mask'],
+  ['IPv4网关', 'ipv4_gateway'],
+  ['IPv6地址', 'ipv6_address'],
+  ['IPv6前缀长度', 'ipv6_prefix'],
+  ['IPv6网关', 'ipv6_gateway'],
+  ['DNS', 'dns_servers']
 ];
 
 app.get('/api/ledger/export', (req, res) => {
@@ -742,7 +752,7 @@ function updateLine(id, body = {}, { fields = editableFields, by = 'admin', sour
   for (const field of editableFields) {
     if (fields.includes(field) && Object.hasOwn(body, field)) {
       if (Object.hasOwn(ipFields, field)) {
-        const checked = cleanAddresses(body[field], ipFields[field]);
+        const checked = ipFields[field](body[field]);
         if (checked.error) return { status: 400, json: { error: checked.error } };
         updates[field] = checked.value;
         continue;

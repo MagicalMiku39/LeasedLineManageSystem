@@ -2692,13 +2692,29 @@ test('a line keeps hand-entered IPv4 and IPv6 addresses: checked, tidied, logged
   const logged = db.prepare("SELECT field_name, new_value FROM change_log WHERE leased_line_id = ? ORDER BY id").all(id).map((row) => [row.field_name, row.new_value]);
   assert.deepEqual(logged, [['ipv4_address', '10.1.1.1/30、10.1.1.2'], ['ipv6_address', '240e:1::1/64'], ['ipv6_address', null]]);
 
+  // Mask, gateways, IPv6 prefix and DNS: a mask may be typed as bits and is kept dotted.
+  const network = await (await patch({ ipv4_mask: '/30', ipv4_gateway: ' 10.1.1.1 ', ipv6_prefix: '/64', ipv6_gateway: '240e:1::1', dns_servers: '114.114.114.114，2400:3200::1 114.114.114.114' })).json();
+  assert.deepEqual([network.ipv4_mask, network.ipv4_gateway, network.ipv6_prefix, network.ipv6_gateway, network.dns_servers],
+    ['255.255.255.252', '10.1.1.1', '64', '240e:1::1', '114.114.114.114、2400:3200::1']);
+  assert.equal((await (await patch({ ipv4_mask: '255.255.255.0' })).json()).ipv4_mask, '255.255.255.0');
+  for (const [field, value, message] of [
+    ['ipv4_mask', '255.255.0.255', /不是有效的子网掩码/], ['ipv4_mask', '33', /0 到 32/], ['ipv4_gateway', '10.1.1.1/30', /IPv4 网关/],
+    ['ipv4_gateway', '10.1.1.1 10.1.1.2', /IPv4 网关/], ['ipv6_prefix', '129', /0 到 128/], ['ipv6_gateway', '10.1.1.1', /IPv6 网关/], ['dns_servers', 'dns.example.com', /DNS/]
+  ]) {
+    const refused = await patch({ [field]: value });
+    assert.equal(refused.status, 400, `${field} ${value}`);
+    assert.match((await refused.json()).error, message);
+  }
+  assert.equal((await (await request('/api/ledger?kpiMode=0&keyword=240e:1::1')).json()).total, 1, 'found by gateway too');
+
   // Found by address in the ledger search, listed and exported with the line.
   const found = await (await request('/api/ledger?kpiMode=0&keyword=10.1.1.2')).json();
   assert.deepEqual(found.rows.map((row) => [row.group_product_code, row.ipv4_address, row.a_end_address, row.z_end_address]), [['IPL1', '10.1.1.1/30、10.1.1.2', '某某路1号机房', '某某大道100号']]);
   const exported = await request('/api/ledger/export?kpiMode=0&keyword=IPL1');
   const book = XLSX.read(Buffer.from(await exported.arrayBuffer()));
   const sheetRows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
-  assert.deepEqual([sheetRows[0].IPv4地址, sheetRows[0].A端地址], ['10.1.1.1/30、10.1.1.2', '某某路1号机房']);
+  assert.deepEqual([sheetRows[0].IPv4地址, sheetRows[0].IPv4子网掩码, sheetRows[0].IPv4网关, sheetRows[0].IPv6前缀长度, sheetRows[0].DNS, sheetRows[0].A端地址],
+    ['10.1.1.1/30、10.1.1.2', '255.255.255.0', '10.1.1.1', '64', '114.114.114.114、2400:3200::1', '某某路1号机房']);
 
   // Batch edit never sets one address on many lines.
   await request('/api/ledger/batch', { method: 'PATCH', body: { ids: [id], values: { ipv4_address: '1.1.1.1', remark: '批量' } } });

@@ -61,5 +61,10 @@ export const editableFields = [
   'ledger_status',
   'remark',
   'ipv4_address',
-  'ipv6_address'
+  'ipv4_mask',
+  'ipv4_gateway',
+  'ipv6_address',
+  'ipv6_prefix',
+  'ipv6_gateway',
+  'dns_servers'
 ];

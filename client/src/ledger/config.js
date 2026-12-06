@@ -79,7 +79,12 @@ export const tableColumns = [
   { key: 'project_name', label: '项目归属', defaultVisible: false },
   { key: 'remark', label: '备注', defaultVisible: false },
   { key: 'ipv4_address', label: 'IPv4地址', defaultVisible: false },
-  { key: 'ipv6_address', label: 'IPv6地址', defaultVisible: false }
+  { key: 'ipv4_mask', label: 'IPv4子网掩码', defaultVisible: false },
+  { key: 'ipv4_gateway', label: 'IPv4网关', defaultVisible: false },
+  { key: 'ipv6_address', label: 'IPv6地址', defaultVisible: false },
+  { key: 'ipv6_prefix', label: 'IPv6前缀长度', defaultVisible: false },
+  { key: 'ipv6_gateway', label: 'IPv6网关', defaultVisible: false },
+  { key: 'dns_servers', label: 'DNS', defaultVisible: false }
 ];
 
 export const defaultVisibleColumns = tableColumns.filter((column) => column.defaultVisible).map((column) => column.key);
@@ -119,7 +124,12 @@ export const fieldLabels = {
   ledger_status: '台账状态',
   remark: '备注',
   ipv4_address: 'IPv4地址',
-  ipv6_address: 'IPv6地址'
+  ipv4_mask: 'IPv4子网掩码',
+  ipv4_gateway: 'IPv4网关',
+  ipv6_address: 'IPv6地址',
+  ipv6_prefix: 'IPv6前缀长度',
+  ipv6_gateway: 'IPv6网关',
+  dns_servers: 'DNS'
 };
 
 export const advancedFilterKeys = ['groupCode', 'groupProductCode', 'bandwidth', 'zeroBilling', 'contractEndFrom', 'contractEndTo', 'statFilter'];

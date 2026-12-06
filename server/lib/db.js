@@ -17,7 +17,7 @@ db.exec('PRAGMA foreign_keys = ON;');
 db.exec(schemaSql);
 // Hand-kept IP addresses, added after the table was first made.
 const lineColumns = new Set(db.prepare("SELECT name FROM pragma_table_info('leased_line')").all().map((row) => row.name));
-for (const column of ['ipv4_address', 'ipv6_address']) {
+for (const column of ['ipv4_address', 'ipv6_address', 'ipv4_mask', 'ipv4_gateway', 'ipv6_prefix', 'ipv6_gateway', 'dns_servers']) {
   if (!lineColumns.has(column)) db.exec(`ALTER TABLE leased_line ADD COLUMN ${column} TEXT`);
 }
 
