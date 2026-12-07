@@ -10,6 +10,7 @@ import { db, dbPath, nowIso } from './lib/db.js';
 import { createBackupRouter, createBackupService } from './lib/backup.js';
 import { editableFields } from './lib/field-map.js';
 import { ipFields } from './lib/ip-address.js';
+import { compressAssets, compressJson } from './lib/compress.js';
 import { importExcel } from './lib/import-excel.js';
 import { lastImportAt, listBatchChanges, listLineChanges } from './lib/ledger-changes.js';
 import {
@@ -88,6 +89,7 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(express.json({ limit: '2mb' }));
+app.use(compressJson());
 
 app.get('/api/auth/status', (req, res) => {
   res.json({ ...authStatus(), user: currentUser(req) });
@@ -1132,6 +1134,7 @@ app.use('/api/groups', createGroupsRouter({
 app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, repairName: repairMojibake }));
 
 if (existsSync(distDir)) {
+  app.use(compressAssets(distDir));
   app.use(express.static(distDir));
   app.get(/^(?!\/api).*/, (_req, res) => {
     res.sendFile(join(distDir, 'index.html'));

@@ -3,6 +3,7 @@ import https from 'node:https';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import express, { Router } from 'express';
+import { compressAssets, compressJson } from './compress.js';
 import { createConnectionGuard, defaultConnectionLimits, requestSource } from './client-cert.js';
 
 const defaults = { enabled: false, port: 9443, publicUrl: '' };
@@ -66,8 +67,10 @@ export function createFillPort({ db, distDir, limits = defaultConnectionLimits, 
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       next();
     });
+    app.use(compressJson());
     app.use('/api/fill', express.json({ limit: '64kb' }), fillRouter);
     if (existsSync(distDir)) {
+      app.use('/assets', compressAssets(join(distDir, 'assets')));
       app.use('/assets', express.static(join(distDir, 'assets'), { index: false, fallthrough: true, maxAge: '1h' }));
       app.get(/^\/fill\/[A-Za-z0-9_-]+\/?$/, (_req, res) => {
         res.setHeader('Cache-Control', 'no-store');

@@ -29,9 +29,22 @@ export function createRevenueRouter({ db, uploadDir, leasedLineSource }) {
    * ARPU for the other pages, by group code and by manager name, for one month (the latest with
    * a report when none is given). A month with no report gives empty maps and `month: null`.
    */
+  const arpuCache = new Map();
   router.arpu = (query = {}, month) => {
     const empty = { month: null, groups: new Map(), managers: new Map() };
     try {
+      const key = JSON.stringify([store.cacheKey(query), month ?? null]);
+      if (arpuCache.has(key)) return arpuCache.get(key);
+      if (arpuCache.size > 20) arpuCache.clear();
+      const result = computeArpu(query, month, empty);
+      arpuCache.set(key, result);
+      return result;
+    } catch {
+      return empty;
+    }
+  };
+  function computeArpu(query, month, empty) {
+    {
       const period = month || store.meta().months[0];
       if (!period || !store.meta().months.includes(period)) return empty;
       const data = store.summary({ kpiMode: query.kpiMode, month: period });
@@ -44,10 +57,8 @@ export function createRevenueRouter({ db, uploadDir, leasedLineSource }) {
       }
       for (const entry of managers.values()) entry.arpu = entry.monthEndLineCount > 0 ? Math.round((entry.lineRevenue / entry.monthEndLineCount) * 100) / 100 : null;
       return { month: period, groups: new Map(data.groups.map((row) => [row.groupCode, { arpu: row.arpu, monthEndLineCount: row.monthEndLineCount }])), managers };
-    } catch {
-      return empty;
     }
-  };
+  }
 
   router.get('/meta', (req, res) => res.json(store.meta()));
   router.post('/imports/preview', upload.single('file'), (req, res) => {

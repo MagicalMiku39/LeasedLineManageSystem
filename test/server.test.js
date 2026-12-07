@@ -1,10 +1,12 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import express from 'express';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import zlib, { gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { createKpiRouter } from '../server/lib/kpi.js';
 import XLSX from '../server/lib/xlsx.js';
@@ -2335,6 +2337,95 @@ test('专线延伸服务 from 专线延伸台账 counts as 专线收入 of its m
   assert.equal(other.reconciliation.messages.some((message) => message.includes('以报表为准')), true);
 
   db.exec("DELETE FROM line_extension; DELETE FROM line_extension_log; DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_product_code LIKE 'EXL%'");
+});
+
+test('revenue figures come from plain columns and are reused until the data behind them changes, and big answers are gzipped', async () => {
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
+    VALUES ('CA001', '缓存集团', ?, '数据专线', '正常在用', '正常在用', '缓存经理', '2025-01-01', ?)`);
+  insert.run('CAL1', nowIso());
+  insert.run('CAL2', nowIso());
+  const row = (extra) => ({ 月份: 203103, 集团编码: 'CA001', 集团名称: '缓存集团', 集团客户经理ID: 'CM1', 集团客户经理: '缓存经理', 产品大类ID: 'SJZX', 产品大类名称: '数据专线',
+    政企分类产品: '专线', 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: 1000, ...extra });
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([row(), row({ 政企分类产品: '其他', 产品大类名称: '云服务', 计算后信息化收入: 300 })]), 'BOSS');
+  const form = new FormData();
+  form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), '收入.xlsx');
+  const preview = await (await request('/api/revenue/imports/preview', { method: 'POST', body: form })).json();
+  assert.equal((await request(`/api/revenue/imports/${preview.id}/commit`, { method: 'POST', body: { replace: true } })).status, 200);
+
+  // Each report row carries its figures in plain columns as soon as it is stored.
+  const stored = db.prepare("SELECT revenue, category, product_name, manager_id, group_name, extracted FROM revenue_source_row WHERE group_code = 'CA001' ORDER BY id").all().map((item) => ({ ...item }));
+  assert.deepEqual(stored, [
+    { revenue: 100000, category: '专线', product_name: '数据专线', manager_id: 'CM1', group_name: '缓存集团', extracted: 1 },
+    { revenue: 30000, category: '其他', product_name: '云服务', manager_id: 'CM1', group_name: '缓存集团', extracted: 1 }
+  ]);
+  const group = async () => (await (await request('/api/revenue/summary?month=2031-03&kpiMode=0')).json()).groups.find((item) => item.groupCode === 'CA001');
+  assert.deepEqual([(await group()).lineRevenue, (await group()).arpu], [1000, 500]);
+
+  // Rows from before the columns existed (or put back by a restore) are filled in on the next read.
+  db.exec("UPDATE revenue_source_row SET revenue = NULL, category = NULL, product_name = NULL, manager_id = NULL, manager_name = NULL, group_name = NULL, extracted = NULL WHERE group_code = 'CA001'");
+  db.prepare("UPDATE leased_line SET updated_at = ? WHERE group_product_code = 'CAL1'").run('2099-01-01T00:00:00.000Z');
+  assert.deepEqual([(await group()).lineRevenue, (await group()).totalRevenue], [1000, 1300]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_source_row WHERE extracted IS NULL").get().n, 0);
+
+  // A new 延伸 project shows at once: the cached figures are dropped when the data changes.
+  await request('/api/extensions', { method: 'POST', body: { source: 'manual', group_code: 'CA001', group_name: '缓存集团', billing_amount: 1060, billing_month: '2031-03', line_type: '数据专线' } });
+  assert.deepEqual([(await group()).lineRevenue, (await group()).arpu], [2000, 1000]);
+  // So does a ledger change (an import moving a line's start after March): one line at month end.
+  db.prepare("UPDATE leased_line SET start_time = '2031-05-01', updated_at = ? WHERE group_product_code = 'CAL2'").run('2099-01-02T00:00:00.000Z');
+  assert.deepEqual([(await group()).monthEndLineCount, (await group()).arpu], [1, 2000]);
+  // …and the group list's ARPU, which reuses the same figures.
+  const listed = (await (await request('/api/groups?kpiMode=0&search=CA001')).json()).rows.find((item) => item.groupCode === 'CA001');
+  assert.deepEqual([listed.arpu, listed.arpuLineCount], [2000, 1]);
+
+  // A large JSON answer goes gzipped to a browser that accepts it; a small one goes as it is.
+  const raw = (path, encoding) => new Promise((resolve, reject) => {
+    http.get(`${baseUrl}${path}`, { headers: { cookie: sessionCookie, 'accept-encoding': encoding } }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ headers: response.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  const big = await raw('/api/revenue/groups/CA001?month=2031-03&kpiMode=0', 'gzip, deflate');
+  assert.equal(big.headers['content-encoding'], 'gzip');
+  assert.equal(JSON.parse(zlib.gunzipSync(big.body).toString()).group.groupCode, 'CA001');
+  const plainBig = await raw('/api/revenue/groups/CA001?month=2031-03&kpiMode=0', 'identity');
+  assert.equal(plainBig.headers['content-encoding'], undefined);
+  assert.equal(JSON.parse(plainBig.body.toString()).group.groupCode, 'CA001');
+  const small = await raw('/api/health', 'gzip');
+  assert.equal(small.headers['content-encoding'], undefined);
+
+  db.exec("DELETE FROM line_extension; DELETE FROM line_extension_log; DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_product_code LIKE 'CAL%'");
+});
+
+test('built scripts and styles are served gzipped, packed once, with a working ETag', async () => {
+  const { compressAssets } = await import('../server/lib/compress.js');
+  const folder = mkdtempSync(join(tmpdir(), 'ledger-assets-'));
+  mkdirSync(join(folder, 'assets'));
+  writeFileSync(join(folder, 'assets', 'index-abc.js'), 'console.log("hello");'.repeat(200));
+  const app = express();
+  app.use(compressAssets(folder));
+  app.use((_req, res) => res.status(404).end());
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const get = (path, headers) => new Promise((resolve, reject) => {
+    http.get(`${url}${path}`, { headers }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+    }).on('error', reject);
+  });
+  const first = await get('/assets/index-abc.js', { 'accept-encoding': 'gzip' });
+  assert.deepEqual([first.status, first.headers['content-encoding'], first.headers['content-type']], [200, 'gzip', 'text/javascript; charset=utf-8']);
+  assert.equal(zlib.gunzipSync(first.body).toString(), 'console.log("hello");'.repeat(200));
+  assert.ok(first.body.length < 400, 'much smaller than the 4,200-byte file');
+  assert.equal((await get('/assets/index-abc.js', { 'accept-encoding': 'gzip', 'if-none-match': first.headers.etag })).status, 304);
+  // Without gzip, or outside the folder, it is left to the ordinary handlers.
+  assert.equal((await get('/assets/index-abc.js', { 'accept-encoding': 'identity' })).status, 404);
+  assert.equal((await get('/assets/..%2F..%2Fsecret.js', { 'accept-encoding': 'gzip' })).status, 404);
+  server.close();
+  rmSync(folder, { recursive: true, force: true });
 });
 
 test('a registered forecast can be changed: month, count, product type, confidence and group, each noted', async () => {

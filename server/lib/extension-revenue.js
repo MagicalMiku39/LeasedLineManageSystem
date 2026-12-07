@@ -12,6 +12,31 @@ export const extensionNetCents = (billingAmount) => netCents(toCents(billingAmou
 
 const tableExists = (db, name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 
+/**
+ * Report rows keep their figures as JSON text; reading them back out row by row is what made the
+ * revenue pages slow. The figures every page sums are copied into plain columns once, as rows
+ * arrive (and for rows from before, or put back by a restore). Nothing in data_json changes.
+ */
+const reportColumns = [['revenue', 'INTEGER', '$.revenue'], ['category', 'TEXT', '$.category'], ['product_name', 'TEXT', '$.productName'],
+  ['manager_id', 'TEXT', '$.managerId'], ['manager_name', 'TEXT', '$.managerName'], ['group_name', 'TEXT', '$.groupName']];
+const columnsReady = new WeakSet();
+export function ensureRevenueColumns(db) {
+  if (!tableExists(db, 'revenue_source_row')) return;
+  if (!columnsReady.has(db)) {
+    const have = new Set(db.prepare("SELECT name FROM pragma_table_info('revenue_source_row')").all().map((row) => row.name));
+    for (const [name, type] of [...reportColumns, ['extracted', 'INTEGER']]) {
+      if (!have.has(name)) db.exec(`ALTER TABLE revenue_source_row ADD COLUMN ${name} ${type}`);
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS revenue_rows_unextracted ON revenue_source_row(id) WHERE extracted IS NULL');
+    // Every figure the pages read sits in this index, so a sum never reads the JSON-holding rows.
+    db.exec('CREATE INDEX IF NOT EXISTS revenue_rows_figures ON revenue_source_row(batch_id, month, group_code, category, revenue, product_name, manager_id, manager_name, group_name)');
+    columnsReady.add(db);
+  }
+  if (db.prepare('SELECT 1 FROM revenue_source_row WHERE extracted IS NULL LIMIT 1').get()) {
+    db.exec(`UPDATE revenue_source_row SET ${reportColumns.map(([name, , path]) => `${name} = json_extract(data_json, '${path}')`).join(', ')}, extracted = 1 WHERE extracted IS NULL`);
+  }
+}
+
 /** Projects billed in the given months that can be counted: they have a group, an amount and a month. */
 export function extensionRevenueRows(db, months) {
   if (!months.length || !tableExists(db, 'line_extension')) return [];
@@ -33,8 +58,9 @@ export function reportMonths(db) {
 /** "month|group" for each group whose active report for that month already has a 延伸服务 row. */
 export function reportedExtensionPairs(db, months) {
   if (!months.length || !tableExists(db, 'revenue_source_row')) return new Set();
+  ensureRevenueColumns(db);
   return new Set(db.prepare(`SELECT DISTINCT r.month, r.group_code FROM revenue_source_row r
     JOIN revenue_batch_month b ON b.batch_id = r.batch_id AND b.month = r.month AND b.active = 1
-    WHERE r.month IN (${months.map(() => '?').join(', ')}) AND json_extract(r.data_json, '$.productName') LIKE '%延伸%'`).all(...months)
+    WHERE r.month IN (${months.map(() => '?').join(', ')}) AND r.product_name LIKE '%延伸%'`).all(...months)
     .map((row) => `${row.month}|${row.group_code}`));
 }

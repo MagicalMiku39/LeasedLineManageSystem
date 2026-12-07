@@ -1,6 +1,6 @@
 import { billableStatuses, cancelledStatuses } from './ledger-rules.js';
 import { addCents, comparison, fail, money, netCents, previousMonth, productTaxRate, safeCents, share, toCents, validMonth } from './revenue-money.js';
-import { extensionRevenueRows, reportedExtensionPairs } from './extension-revenue.js';
+import { ensureRevenueColumns, extensionRevenueRows, reportedExtensionPairs } from './extension-revenue.js';
 
 const status = (line) => line.product_status_name ?? line.ledger_status ?? '';
 const sum = (rows, key) => rows.reduce((total, row) => addCents(total, row[key]), 0);
@@ -47,10 +47,10 @@ export function createRevenueQueries({ db, leasedLineSource }) {
   let aggregateCache = { key: null, rows: [] };
   let managerCache = { key: null, rows: [] };
   function meta() {
+    ensureRevenueColumns(db);
     const months = activeMonths();
     const key = JSON.stringify(months);
-    if (managerCache.key !== key) managerCache = { key, rows: db.prepare(`SELECT DISTINCT json_extract(r.data_json, '$.managerId') AS id,
-        json_extract(r.data_json, '$.managerName') AS name FROM revenue_source_row r
+    if (managerCache.key !== key) managerCache = { key, rows: db.prepare(`SELECT DISTINCT r.manager_id AS id, r.manager_name AS name FROM revenue_source_row r
         JOIN revenue_batch_month b ON b.batch_id = r.batch_id AND b.month = r.month AND b.active = 1
         WHERE r.group_code <> '' ORDER BY name, id`).all() };
     return {
@@ -65,19 +65,42 @@ export function createRevenueQueries({ db, leasedLineSource }) {
     };
   }
 
+  /**
+   * What the figures depend on besides the report rows: the ledger (lines and their dates), the
+   * 延伸 projects and the registered services. When none of these changed, the work below is
+   * reused instead of done again on every page load.
+   */
+  const hasTable = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  function dataVersion() {
+    const stamp = (table, extra = '') => (hasTable(table) ? db.prepare(`SELECT COUNT(*) AS c, MAX(updated_at) AS m${extra} FROM ${table}`).get() : null);
+    return [stamp('leased_line'), stamp('line_extension'), stamp('revenue_service', ', SUM(version) AS v, SUM(deleted) AS d')];
+  }
+  const baseCache = new Map();
+  function cacheKey(query) {
+    ensureRevenueColumns(db);
+    const kpi = String(query.kpiMode ?? '1') !== '0' ? '1' : '0';
+    return { kpi, months: activeMonths(), key: JSON.stringify([kpi, activeMonths(), dataVersion()]) };
+  }
+
   function context(query) {
-    const months = activeMonths();
+    const { kpi, months, key } = cacheKey(query);
     const month = query.month ? validMonth(query.month) : months[0]?.month ?? null;
+    const cached = baseCache.get(kpi);
+    if (cached?.key === key) return { ...cached.value, month };
+    const value = build(months, query);
+    baseCache.set(kpi, { key, value });
+    return { ...value, month };
+  }
+
+  function build(months, query) {
     const batches = new Map(months.map((item) => [item.month, item.batch_id]));
     const services = db.prepare('SELECT * FROM revenue_service WHERE deleted = 0').all().map(viewService);
     // Committed source rows are immutable; active batch identities invalidate this cache.
     const cacheKey = JSON.stringify(months);
     if (aggregateCache.key !== cacheKey) aggregateCache = { key: cacheKey, rows: db.prepare(`SELECT r.month, r.group_code AS groupCode,
-      json_extract(r.data_json, '$.groupName') AS groupName,
-      json_extract(r.data_json, '$.managerId') AS managerId,
-      json_extract(r.data_json, '$.managerName') AS managerName,
-      SUM(json_extract(r.data_json, '$.revenue')) AS reportCents,
-      SUM(CASE WHEN json_extract(r.data_json, '$.category') = '专线' THEN json_extract(r.data_json, '$.revenue') ELSE 0 END) AS lineCents
+      r.group_name AS groupName, r.manager_id AS managerId, r.manager_name AS managerName,
+      SUM(r.revenue) AS reportCents,
+      SUM(CASE WHEN r.category = '专线' THEN r.revenue ELSE 0 END) AS lineCents
       FROM revenue_source_row r JOIN revenue_batch_month b ON b.batch_id = r.batch_id AND b.month = r.month AND b.active = 1
       WHERE r.group_code <> '' GROUP BY r.month, r.group_code`).all() };
     const aggregates = aggregateCache.rows.map((row) => ({ ...row,
@@ -137,7 +160,7 @@ export function createRevenueQueries({ db, leasedLineSource }) {
       const lineCount = rows.reduce((total, row) => total + linesAt(period, row.groupCode), 0);
       return { monthEndLineCount: lineCount, arpu: rows.length ? arpuOf(sum(rows, 'lineCents'), lineCount) : null };
     };
-    return { months, month, batches, services, extensions, aggregates, indexed, lineCounts, matchedGroups, linesAt, arpuFor };
+    return { months, batches, services, extensions, aggregates, indexed, lineCounts, matchedGroups, linesAt, arpuFor };
   }
 
   function groupView(group, ctx, month) {
@@ -295,5 +318,5 @@ export function createRevenueQueries({ db, leasedLineSource }) {
         WHERE entity_type = 'service' AND entity_id IN (SELECT id FROM revenue_service WHERE group_code = ?)
         ORDER BY id DESC LIMIT 100`).all(code) };
   }
-  return { meta, summary, detail };
+  return { meta, summary, detail, cacheKey: (query = {}) => cacheKey(query).key };
 }

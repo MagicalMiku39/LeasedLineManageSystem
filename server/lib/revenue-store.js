@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { fail, money, netCents, toCents, validMonth } from './revenue-money.js';
 import { fileHash, importTotals, monthHash, parseRevenueWorkbook } from './revenue-import.js';
 import { createRevenueQueries } from './revenue-report.js';
+import { ensureRevenueColumns } from './extension-revenue.js';
 
 export const revenueSchema = `
 CREATE TABLE IF NOT EXISTS revenue_batch (
@@ -67,6 +68,9 @@ export function serviceView(row) {
 
 export function createRevenueStore({ db, uploadDir, leasedLineSource }) {
   db.exec(revenueSchema);
+  // Copy the figures of rows stored before they had their own columns: once, at start-up, rather
+  // than during the first page someone opens.
+  ensureRevenueColumns(db);
   const archiveDir = join(uploadDir, 'revenue');
   mkdirSync(archiveDir, { recursive: true });
   const active = (month) => db.prepare('SELECT batch_id FROM revenue_batch_month WHERE month = ? AND active = 1').get(month)?.batch_id ?? null;
@@ -121,6 +125,7 @@ export function createRevenueStore({ db, uploadDir, leasedLineSource }) {
         const rowInsert = db.prepare('INSERT INTO revenue_source_row(batch_id, month, group_code, row_number, data_json) VALUES(?, ?, ?, ?, ?)');
         for (const item of monthData) monthInsert.run(id, item.month, item.fingerprint, item.baseline);
         for (const row of parsed.rows) rowInsert.run(id, row.month, row.groupCode, row.rowNumber, JSON.stringify(row));
+        ensureRevenueColumns(db);
         audit('batch', id, 'preview', null, { fileName: name, months: parsed.months, fileHash: hash }, actor);
         return { id, fileName: name, months: monthData.map((item) => item.totals), warnings, duplicate };
       });
