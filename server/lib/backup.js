@@ -17,6 +17,7 @@ export const backupReasons = {
   'ledger-import': { label: '导入到达日清单前', keep: 30 },
   'strategic-import': { label: '替换战客清单前', keep: 10 },
   'group-import': { label: '替换全量集团清单前', keep: 10 },
+  'revenue-import': { label: '导入集团收入报表前', keep: 10 },
   weekly: { label: '每周自动', keep: 12 },
   manual: { label: '手动', keep: 10 },
   'before-restore': { label: '回退前', keep: 10 }
@@ -25,8 +26,9 @@ export const backupReasons = {
 /**
  * What a rollback brings back, in the order rows go in (parents before the rows that point at
  * them). 台账类数据 takes the KPI forecasts along, because confirming a line as landed changes
- * the forecast and its progress, and the warning marks, which belong to lines. Accounts, the
- * security log, revenue, KPI targets and sent mail are never rolled back.
+ * the forecast and its progress, and the warning marks, which belong to lines. 集团收入 brings back
+ * the imported reports together with the services registered against them and their audit
+ * trail. Accounts, the security log, KPI targets and sent mail are never rolled back.
  */
 export const restoreScopes = {
   ledger: {
@@ -59,6 +61,16 @@ export const restoreScopes = {
     tables: [
       ['group_directory_import', '全量集团清单导入记录'],
       ['group_directory', '全量集团']
+    ]
+  },
+  revenue: {
+    label: '集团收入',
+    tables: [
+      ['revenue_batch', '收入报表导入批次'],
+      ['revenue_batch_month', '收入报表月份'],
+      ['revenue_source_row', '收入报表明细'],
+      ['revenue_service', '延伸服务登记'],
+      ['revenue_audit', '收入操作记录']
     ]
   }
 };
@@ -247,6 +259,16 @@ export function createBackupService({ db, dbPath, dir = process.env.BACKUP_DIR |
   function describe(scopeKey) {
     const scope = scopeOf(scopeKey);
     const tables = scope.tables.map(([table, label]) => ({ table, label, current: rows('main', table), backup: rows('snap', table) }));
+    if (scopeKey === 'revenue') {
+      // The report imports a rollback takes away: committed batches the backup does not have.
+      // A batch is previewed before it is committed, so the backup may hold it still as a preview.
+      const kept = inSnapshot('revenue_batch')
+        ? new Set(db.prepare("SELECT id FROM snap.revenue_batch WHERE status = 'committed'").all().map((row) => row.id))
+        : new Set();
+      const undone = db.prepare(`SELECT b.id, b.file_name, b.committed_at, (SELECT group_concat(month, '、') FROM revenue_batch_month WHERE batch_id = b.id) AS months
+        FROM revenue_batch b WHERE b.status = 'committed' ORDER BY b.committed_at DESC`).all().filter((row) => !kept.has(row.id));
+      return { tables, imports: undone.map((row) => ({ fileName: `${row.file_name}${row.months ? `（${row.months}）` : ''}`, importedAt: row.committed_at })) };
+    }
     const listImports = { strategic: 'strategic_import', groups: 'group_directory_import' }[scopeKey];
     if (listImports) {
       const kept = keys('snap', listImports, 'id');
@@ -346,8 +368,18 @@ export function createBackupService({ db, dbPath, dir = process.env.BACKUP_DIR |
  * included, so downloading one asks for the authenticator code, as does rolling back to one; none
  * of it works through the device certificate port.
  */
-export function createBackupRouter({ backups, currentUser, verifyCode, logEvent = () => {} }) {
+export function createBackupRouter({ backups, currentUser, verifyCode, sessionKey = () => '', logEvent = () => {}, now = () => Date.now() }) {
   const router = Router();
+  // After a correct code, deleting further backups from the same login session needs no code for
+  // a while: clearing out several large backups no longer means waiting for a new code each time.
+  // Downloading and rolling back still ask every time. Kept in memory only, so a restart ends it.
+  const graceMs = 5 * 60 * 1000;
+  const verified = new Map();
+  const graceLeft = (req) => {
+    const key = sessionKey(req);
+    const until = key ? verified.get(key) ?? 0 : 0;
+    return Math.max(0, until - now());
+  };
 
   function record(req, event, detail) {
     logEvent(event, { username: currentUser(req)?.username || '', source: requestSource(req), detail });
@@ -361,7 +393,7 @@ export function createBackupRouter({ backups, currentUser, verifyCode, logEvent 
 
   router.get('/', (req, res) => {
     if (!mainPortOnly(req, res)) return;
-    res.json(backups.status());
+    res.json({ ...backups.status(), deleteCodeFreeMs: graceLeft(req) });
   });
 
   router.post('/', async (req, res) => {
@@ -375,9 +407,17 @@ export function createBackupRouter({ backups, currentUser, verifyCode, logEvent 
     }
   });
 
-  function codeAccepted(req, res) {
+  function codeAccepted(req, res, { grace = false } = {}) {
+    if (grace && !req.body?.code && graceLeft(req) > 0) return true;
     try {
-      if (verifyCode(currentUser(req)?.username, req.body?.code, requestSource(req))) return true;
+      if (verifyCode(currentUser(req)?.username, req.body?.code, requestSource(req))) {
+        const key = sessionKey(req);
+        if (key) {
+          for (const [other, until] of verified) if (until <= now()) verified.delete(other);
+          verified.set(key, now() + graceMs);
+        }
+        return true;
+      }
       res.status(403).json({ error: '验证码不正确，请输入 Google Authenticator 当前显示的 6 位数字' });
     } catch (error) {
       if (!error.status) throw error;
@@ -421,11 +461,12 @@ export function createBackupRouter({ backups, currentUser, verifyCode, logEvent 
     if (!mainPortOnly(req, res)) return;
     const target = backups.list().find((item) => item.name === req.params.name);
     if (!target) return res.status(404).json({ error: '找不到这个备份，可能已按保留规则清理' });
-    if (!codeAccepted(req, res)) return;
+    const withoutCode = !req.body?.code && graceLeft(req) > 0;
+    if (!codeAccepted(req, res, { grace: true })) return;
     try {
       await backups.remove(target.name);
-      record(req, 'backup_deleted', `${target.name}（${target.reason}${target.detail ? `，${target.detail}` : ''}）`);
-      res.json({ deleted: target.name });
+      record(req, 'backup_deleted', `${target.name}（${target.reason}${target.detail ? `，${target.detail}` : ''}）${withoutCode ? '；5 分钟内已验证，未再次输入验证码' : ''}`);
+      res.json({ deleted: target.name, deleteCodeFreeMs: graceLeft(req) });
     } catch (error) {
       res.status(error instanceof BackupError ? 404 : 500).json({ error: error instanceof BackupError ? error.message : `删除失败：${error.message}` });
     }

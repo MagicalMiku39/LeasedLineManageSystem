@@ -51,7 +51,7 @@ function restoreNotes(scope, preview) {
   const notes = [];
   const imports = preview.imports || [];
   const shown = imports.slice(0, 5).map((item) => `${item.fileName || '未命名'}（${beijingTime(item.importedAt)}）`).join('、');
-  const what = { strategic: '战客清单导入', groups: '全量集团清单导入' }[scope] || '台账导入';
+  const what = { strategic: '战客清单导入', groups: '全量集团清单导入', revenue: '集团收入报表导入' }[scope] || '台账导入';
   notes.push(imports.length ? `撤销备份之后的 ${imports.length} 次${what}：${shown}${imports.length > 5 ? ' 等' : ''}。` : `备份之后没有新的${what}。`);
   if (scope === 'ledger') {
     if (preview.linesAdded) notes.push(`备份之后新出现的 ${preview.linesAdded} 条专线会消失。`);
@@ -167,12 +167,15 @@ function Backups({ reloadKey, onCode, onDataRestored }) {
   const [message, setMessage] = useState('');
   const [restoring, setRestoring] = useState(null);
   const [restored, setRestored] = useState(null);
+  // Until when deleting needs no code: the server allows 5 minutes after a correct one.
+  const [codeFreeUntil, setCodeFreeUntil] = useState(0);
+  const noteCodeFree = (ms) => setCodeFreeUntil(ms > 0 ? Date.now() + ms - 2000 : 0);
 
   useEffect(() => {
     const controller = new AbortController();
     setState((current) => ({ ...current, loading: true, error: '' }));
     requestJson('/settings/backups', { signal: controller.signal })
-      .then((data) => setState({ data, loading: false, error: '' }))
+      .then((data) => { setState({ data, loading: false, error: '' }); noteCodeFree(data.deleteCodeFreeMs || 0); })
       .catch((err) => {
         if (!isAbort(err)) setState((current) => ({ ...current, loading: false, error: `备份列表读取失败：${err.message}` }));
       });
@@ -215,12 +218,15 @@ function Backups({ reloadKey, onCode, onDataRestored }) {
   }
 
   function remove(item) {
+    const codeFree = codeFreeUntil > Date.now();
     onCode({
       title: `删除备份：${beijingTime(item.createdAt)}`,
-      detail: `将永久删除这份备份（${labels[item.reason] || item.reason}${item.detail ? `，${item.detail}` : ''}），删除后无法恢复，也不能再回退到它。`,
+      detail: `将永久删除这份备份（${labels[item.reason] || item.reason}${item.detail ? `，${item.detail}` : ''}），删除后无法恢复，也不能再回退到它。${codeFree ? '5 分钟内已验证过，这次不用再输入验证码。' : '验证一次后，5 分钟内再删除备份不用重复输入。'}`,
       confirm: '删除',
+      noCode: codeFree,
       run: async (code) => {
-        await requestJson(`/settings/backups/${item.name}`, jsonBody('DELETE', { code }));
+        const result = await requestJson(`/settings/backups/${item.name}`, jsonBody('DELETE', codeFree ? {} : { code }));
+        noteCodeFree(result.deleteCodeFreeMs || 0);
         if (restored?.before?.name === item.name) setRestored(null);
         setMessage(`已删除 ${beijingTime(item.createdAt)} 的备份`);
         setRetry((value) => value + 1);
@@ -434,19 +440,21 @@ function CodeDialog({ action, onClose }) {
       <form className="modal settings-dialog" role="dialog" aria-modal="true" aria-label={action.title} onSubmit={submit}>
         <h3>{action.title}</h3>
         <p>{action.detail}</p>
-        <label>
-          Google Authenticator 验证码
-          <input
-            autoFocus
-            required
-            value={code}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            pattern="\d{6}"
-            onChange={(event) => setCode(event.target.value)}
-          />
-        </label>
+        {!action.noCode && (
+          <label>
+            Google Authenticator 验证码
+            <input
+              autoFocus
+              required
+              value={code}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              pattern="\d{6}"
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </label>
+        )}
         <InlineError message={error} />
         <div className="settings-actions">
           <button type="button" disabled={busy} onClick={onClose}>取消</button>

@@ -2176,7 +2176,10 @@ test('a backup can be deleted, with the authenticator code, and the deletion is 
 
   const done = await remove(made.name, { code: totp(secret) });
   assert.equal(done.status, 200);
-  assert.deepEqual(await done.json(), { deleted: made.name });
+  const answer = await done.json();
+  assert.equal(answer.deleted, made.name);
+  assert.ok(answer.deleteCodeFreeMs > 4 * 60 * 1000, 'a correct code covers the next deletions for 5 minutes');
+  assert.ok((await (await request('/api/settings/backups')).json()).deleteCodeFreeMs > 0, 'the page is told, so it does not ask');
   const after = await names();
   assert.deepEqual([after.includes(made.name), after.includes(kept.name)], [false, true]);
   const dir = (await (await request('/api/settings/backups')).json()).dir;
@@ -2188,7 +2191,83 @@ test('a backup can be deleted, with the authenticator code, and the deletion is 
   const logged = db.prepare("SELECT detail FROM security_log WHERE event = 'backup_deleted'").all();
   assert.equal(logged.length, 1);
   assert.equal(logged[0].detail.includes(made.name), true);
+  // Within the 5 minutes the next one goes without a code, and the log says so.
+  assert.equal((await remove(kept.name, {})).status, 200);
+  assert.equal((await names()).includes(kept.name), false);
+  assert.match(db.prepare("SELECT detail FROM security_log WHERE event = 'backup_deleted' ORDER BY id DESC LIMIT 1").get().detail, /5 分钟内已验证，未再次输入验证码/);
   db.exec("DELETE FROM auth_attempt");
+});
+
+test('a wrong revenue report can be taken back: each import is preceded by a backup, and 集团收入 rolls back on its own', async () => {
+  const secret = db.prepare('SELECT totp_secret FROM auth_user WHERE username = ?').get('admin').totp_secret;
+  db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
+    VALUES ('RB001', '回退集团', 'RBL1', '数据专线', '正常在用', '正常在用', '回退经理', '2025-01-01', ?)`).run(nowIso());
+  const importReport = async (amount, fileName) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([{ 月份: 203103, 集团编码: 'RB001', 集团名称: '回退集团', 集团客户经理ID: 'RM1', 集团客户经理: '回退经理',
+      产品大类ID: 'SJZX', 产品大类名称: '数据专线', 政企分类产品: '专线', 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: amount }]), 'BOSS');
+    const form = new FormData();
+    form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), fileName);
+    const preview = await (await request('/api/revenue/imports/preview', { method: 'POST', body: form })).json();
+    const done = await request(`/api/revenue/imports/${preview.id}/commit`, { method: 'POST', body: { replace: true } });
+    assert.equal(done.status, 200);
+  };
+  const revenueBackups = async () => (await (await request('/api/settings/backups')).json()).backups.filter((item) => item.reason === 'revenue-import');
+  const lineRevenue = async () => (await (await request('/api/revenue/summary?month=2031-03&kpiMode=0')).json()).groups.find((item) => item.groupCode === 'RB001')?.lineRevenue;
+  const before = (await revenueBackups()).length;
+
+  await importReport(1000, '正确的收入.xlsx');
+  await importReport(9999, '错误的收入.xlsx');
+  assert.equal(await lineRevenue(), 9999);
+  const made = await revenueBackups();
+  assert.equal(made.length, before + 2, 'one backup before each import');
+  assert.match(made[0].detail, /错误的收入\.xlsx（2031-03）/);
+  const status = await (await request('/api/settings/backups')).json();
+  assert.equal(status.scopes.some((scope) => scope.key === 'revenue' && scope.label === '集团收入'), true);
+
+  // What rolling back would undo: the wrong import, named.
+  const preview = await (await request(`/api/settings/backups/${made[0].name}/restore-preview`, { method: 'POST', body: { scope: 'revenue' } })).json();
+  assert.deepEqual(preview.imports.map((item) => item.fileName), ['错误的收入.xlsx（2031-03）']);
+  const restored = await request(`/api/settings/backups/${made[0].name}/restore`, { method: 'POST', body: { scope: 'revenue', code: totp(secret) } });
+  assert.equal(restored.status, 200);
+  assert.equal(await lineRevenue(), 1000, 'the figures are those from before the wrong import');
+  // The ledger is not part of it.
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leased_line WHERE group_product_code = 'RBL1'").get().n, 1);
+
+  db.exec("DELETE FROM auth_attempt; DELETE FROM revenue_service; DELETE FROM revenue_audit; DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_product_code = 'RBL1'");
+});
+
+test('the 5-minute code window covers deleting only, for the same login session, and then ends', async () => {
+  const { createBackupRouter } = await import('../server/lib/backup.js');
+  let clock = 1_000_000;
+  const removed = [];
+  const backups = {
+    list: () => [{ name: 'a' }, { name: 'b' }, { name: 'c' }, { name: 'd' }].map((item) => ({ ...item, reason: 'manual' })),
+    remove: async (name) => removed.push(name),
+    file: () => 'unused',
+    status: () => ({ backups: [] })
+  };
+  const app = express();
+  app.use(express.json());
+  app.use('/b', createBackupRouter({
+    backups, currentUser: () => ({ username: 'admin' }), verifyCode: (_user, code) => code === '123456',
+    sessionKey: (req) => String(req.headers['x-session'] || ''), now: () => clock
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/b`;
+  const call = (path, method, session, body = {}) => fetch(`${url}${path}`, { method, headers: { 'content-type': 'application/json', 'x-session': session }, body: JSON.stringify(body) });
+
+  assert.equal((await call('/a', 'DELETE', 's1')).status, 403, 'no code, no window yet');
+  assert.equal((await call('/a', 'DELETE', 's1', { code: '123456' })).status, 200);
+  assert.equal((await call('/b', 'DELETE', 's1')).status, 200, 'same session, inside the window');
+  assert.equal((await call('/c', 'DELETE', 's2')).status, 403, 'another session has its own');
+  assert.equal((await call('/c/download', 'POST', 's1')).status, 403, 'downloading still asks every time');
+  assert.equal((await call('/c', 'DELETE', 's1', { code: '000000' })).status, 403, 'a wrong code typed in is still refused');
+  clock += 5 * 60 * 1000 + 1;
+  assert.equal((await call('/c', 'DELETE', 's1')).status, 403, 'after 5 minutes the code is asked again');
+  assert.deepEqual(removed, ['a', 'b']);
+  server.close();
 });
 
 test('the lettered product code is stored but not shown: not in exports, searches or warning mails', async (t) => {

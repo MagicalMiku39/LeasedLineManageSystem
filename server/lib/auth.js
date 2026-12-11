@@ -314,6 +314,12 @@ export function logoutAuth(req, res) {
   res.setHeader('Set-Cookie', 'ledger_session=; Path=/; HttpOnly; SameSite=Lax; Expires=Thu, 01 Jan 1970 00:00:00 GMT');
 }
 
+/** The current login session, as the hash of its cookie (never the token itself); '' without one. */
+export function sessionKey(req) {
+  const token = getCookie(req, 'ledger_session');
+  return token ? hashToken(token) : '';
+}
+
 export function currentUser(req) {
   const token = getCookie(req, 'ledger_session');
   if (!token) return null;

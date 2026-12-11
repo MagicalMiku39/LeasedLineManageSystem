@@ -5,7 +5,7 @@ import { createRevenueStore } from './revenue-store.js';
 import { RevenueError, fail } from './revenue-money.js';
 
 // Mount AFTER requireAuth. The factory never imports the application's singleton DB.
-export function createRevenueRouter({ db, uploadDir, leasedLineSource }) {
+export function createRevenueRouter({ db, uploadDir, leasedLineSource, beforeCommit = async () => null }) {
   const store = createRevenueStore({ db, uploadDir, leasedLineSource });
   const router = express.Router();
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 32 * 1024 * 1024, files: 1, fields: 0 } });
@@ -65,7 +65,25 @@ export function createRevenueRouter({ db, uploadDir, leasedLineSource }) {
     if (!req.file) fail('请选择 Excel 文件');
     res.json(store.preview(req.file.buffer, req.file.originalname, actor(req)));
   });
-  router.post('/imports/:id/commit', (req, res) => res.json(store.commit(req.params.id, req.body, actor(req))));
+  // A wrong report can be taken back: the revenue data is backed up just before each import goes in.
+  router.post('/imports/:id/commit', async (req, res, next) => {
+    try {
+      const username = actor(req);
+      const batch = db.prepare("SELECT file_name, status, created_by FROM revenue_batch WHERE id = ?").get(String(req.params.id));
+      if (batch?.status === 'preview' && batch.created_by === username && req.body?.replace === true) {
+        const months = db.prepare('SELECT group_concat(month, \'、\') AS months FROM revenue_batch_month WHERE batch_id = ?').get(String(req.params.id)).months;
+        try {
+          await beforeCommit({ username, detail: `${batch.file_name}${months ? `（${months}）` : ''}` });
+        } catch (error) {
+          // Without the backup there would be no way back, so nothing is imported.
+          return res.status(500).json({ error: `导入前备份失败，本次没有导入：${error.message}` });
+        }
+      }
+      res.json(store.commit(req.params.id, req.body, username));
+    } catch (error) {
+      next(error);
+    }
+  });
   router.get('/summary', (req, res) => res.json(store.summary(req.query)));
   router.get('/groups/:code/services', (req, res) => res.json(store.detail(req.params.code, req.query).services));
   router.get('/groups/:code', (req, res) => res.json(store.detail(req.params.code, req.query)));

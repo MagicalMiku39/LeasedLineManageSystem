@@ -45,6 +45,7 @@ import {
   logoutAuth,
   requireAuth,
   setupAuth,
+  sessionKey,
   verifyUserCode
 } from './lib/auth.js';
 
@@ -1088,7 +1089,10 @@ app.get('/api/stats', (req, res) => {
   });
 });
 
-const revenueRouter = createRevenueRouter({ db, uploadDir, leasedLineSource });
+const revenueRouter = createRevenueRouter({
+  db, uploadDir, leasedLineSource,
+  beforeCommit: ({ username, detail }) => backups.create('revenue-import', { detail, createdBy: username })
+});
 app.use('/api/revenue', revenueRouter);
 const extensionRouter = createExtensionRouter({ db, currentUser });
 app.use('/api/extensions', extensionRouter);
@@ -1104,7 +1108,7 @@ app.use('/api/settings/client-certs', createClientCertRouter({
 }));
 app.get('/api/settings/security-log', securityLogHandler);
 app.get('/api/settings/security-log/summary', (req, res) => securitySummaryHandler(req, res, currentUser(req)?.username || ''));
-app.use('/api/settings/backups', createBackupRouter({ backups, currentUser, verifyCode: verifyUserCode, logEvent: logSecurityEvent }));
+app.use('/api/settings/backups', createBackupRouter({ backups, currentUser, verifyCode: verifyUserCode, sessionKey, logEvent: logSecurityEvent }));
 const kpiRouter = createKpiRouter({
   db,
   leasedLineSource,
