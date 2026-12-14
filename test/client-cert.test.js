@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import { caExists, initCa, readClientCertSettings } from '../server/lib/client-cert-admin.js';
-import { clientCertPaths, createClientCertListener, createClientCertServer, createConnectionGuard, createSerialCheck, normalizeSerial } from '../server/lib/client-cert.js';
+import { clientCertPaths, createClientCertListener, createClientCertServer, createConnectionGuard, createSerialCheck, normalizeSerial, requestSource } from '../server/lib/client-cert.js';
 import { createClientCertRouter } from '../server/lib/client-cert-router.js';
 
 const script = join(process.cwd(), 'server', 'scripts', 'client-cert.js');
@@ -342,5 +342,31 @@ test('device certificates open the port; missing, foreign and revoked ones do no
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('behind a local reverse proxy the real address comes from X-Real-IP, only when allowed', () => {
+  const fakeRequest = (remoteAddress, headers = {}, serialNumber = '') => ({
+    headers,
+    socket: { remoteAddress, getPeerCertificate: () => (serialNumber ? { serialNumber } : {}) }
+  });
+  const before = process.env.TRUST_PROXY;
+  try {
+    delete process.env.TRUST_PROXY;
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '203.0.113.7' })), 'ip:127.0.0.1');
+
+    process.env.TRUST_PROXY = 'loopback';
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '203.0.113.7' })), 'ip:203.0.113.7');
+    assert.equal(requestSource(fakeRequest('::ffff:127.0.0.1', { 'x-real-ip': '2001:db8::1' })), 'ip:2001:db8::1');
+    // A header from a connection that is not this machine is ignored.
+    assert.equal(requestSource(fakeRequest('198.51.100.9', { 'x-real-ip': '203.0.113.7' })), 'ip:198.51.100.9');
+    // Anything that is not an address cannot reach the log or pose as a device certificate.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': 'cert:01' })), 'ip:127.0.0.1');
+    assert.equal(requestSource(fakeRequest('127.0.0.1')), 'ip:127.0.0.1');
+    // A device certificate still wins.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '203.0.113.7' }, 'ab:cd')), `cert:${normalizeSerial('ab:cd')}`);
+  } finally {
+    if (before === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = before;
   }
 });

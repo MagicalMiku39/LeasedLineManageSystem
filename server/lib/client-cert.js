@@ -1,4 +1,5 @@
 import https from 'node:https';
+import { isIP } from 'node:net';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -45,10 +46,25 @@ export function createSerialCheck(registryFile) {
   };
 }
 
+const loopbackAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/**
+ * The address the request came from. Behind a reverse proxy on the same machine (Nginx, e.g.
+ * set up by 宝塔面板) every connection comes from 127.0.0.1, so with TRUST_PROXY=loopback the
+ * proxy's X-Real-IP header is used instead. Only a connection from this machine is believed, so
+ * a header sent from outside never counts; the proxy must overwrite X-Real-IP with $remote_addr.
+ */
+export function clientAddress(req) {
+  const address = req.socket.remoteAddress;
+  if (process.env.TRUST_PROXY !== 'loopback' || !loopbackAddresses.has(address)) return address;
+  const forwarded = String(req.headers?.['x-real-ip'] ?? '').trim();
+  return isIP(forwarded) ? forwarded : address;
+}
+
 /** Who is asking: the device certificate when there is one, otherwise the IP address. */
 export function requestSource(req) {
   const serial = typeof req.socket.getPeerCertificate === 'function' ? req.socket.getPeerCertificate()?.serialNumber : '';
-  return serial ? `cert:${normalizeSerial(serial)}` : `ip:${req.socket.remoteAddress}`;
+  return serial ? `cert:${normalizeSerial(serial)}` : `ip:${clientAddress(req)}`;
 }
 
 // This port is open to everyone and shares a process with the main port, so the cost a stranger
