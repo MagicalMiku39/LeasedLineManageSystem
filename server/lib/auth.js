@@ -57,17 +57,17 @@ export class AuthLockedError extends Error {
 // Counted per source, not per account alone: someone holding a stolen device certificate can
 // use up only that certificate's tries, and cannot lock the administrator out of the page where
 // the certificate gets revoked.
-function attemptKey(username, source) {
+export function attemptKey(username, source) {
   return `${String(username || '').trim()}|${source}`;
 }
 
-function assertNotLocked(key) {
+export function assertNotLocked(key) {
   const row = db.prepare('SELECT locked_until FROM auth_attempt WHERE attempt_key = ?').get(key);
   const remaining = row?.locked_until ? new Date(row.locked_until).getTime() - Date.now() : 0;
   if (remaining > 0) throw new AuthLockedError(Math.ceil(remaining / 60000));
 }
 
-function recordFailure(key) {
+export function recordFailure(key) {
   const now = Date.now();
   db.prepare('DELETE FROM auth_attempt WHERE updated_at < ?').run(new Date(now - 24 * 60 * 60 * 1000).toISOString());
   const row = db.prepare('SELECT failures, updated_at FROM auth_attempt WHERE attempt_key = ?').get(key);
@@ -81,7 +81,7 @@ function recordFailure(key) {
   return Boolean(lockedUntil);
 }
 
-function clearFailures(key) {
+export function clearFailures(key) {
   db.prepare('DELETE FROM auth_attempt WHERE attempt_key = ?').run(key);
 }
 
@@ -222,7 +222,11 @@ export function loginAuth({ username, password, code }, source = '') {
   }
   clearFailures(key);
   logSecurityEvent('login_success', { username: user.username, source });
+  return startSession(user);
+}
 
+/** Opens a login session for an account that has proven who it is; the caller logs the login. */
+export function startSession(user) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + sessionDays * 24 * 60 * 60 * 1000);
   db.prepare(
@@ -232,6 +236,7 @@ export function loginAuth({ username, password, code }, source = '') {
 
   return {
     user: { username: user.username },
+    userId: user.id,
     cookie: makeSessionCookie(token, expiresAt)
   };
 }
@@ -320,11 +325,12 @@ export function sessionKey(req) {
   return token ? hashToken(token) : '';
 }
 
-export function currentUser(req) {
+/** The signed-in account and when this login began, or null. */
+export function currentSession(req) {
   const token = getCookie(req, 'ledger_session');
   if (!token) return null;
   const session = db.prepare(
-    `SELECT s.id, s.expires_at, u.username
+    `SELECT s.id, s.expires_at, s.created_at, u.id AS user_id, u.username
      FROM auth_session s
      JOIN auth_user u ON u.id = s.user_id
      WHERE s.token_hash = ?`
@@ -334,7 +340,12 @@ export function currentUser(req) {
     db.prepare('DELETE FROM auth_session WHERE id = ?').run(session.id);
     return null;
   }
-  return { username: session.username };
+  return { userId: session.user_id, username: session.username, startedAt: session.created_at };
+}
+
+export function currentUser(req) {
+  const session = currentSession(req);
+  return session ? { username: session.username } : null;
 }
 
 export function requireAuth(req, res, next) {

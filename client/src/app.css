@@ -327,6 +327,20 @@ td,
   margin-top: 6px;
 }
 
+/* The quieter second way in: switch between passkey and password, or skip adding a passkey. */
+.auth-link {
+  width: 100%;
+  margin-top: 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.auth-link:hover {
+  border-color: transparent;
+  color: var(--ink);
+}
+
 .setup-secret {
   display: grid;
   gap: 8px;

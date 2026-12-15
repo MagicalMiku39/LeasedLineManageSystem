@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, DatabaseBackup, Download, FilePlus2, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
+import { Copy, DatabaseBackup, Download, FilePlus2, Fingerprint, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
 import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
 import { describeSource, isAlertEvent, securityEventLabels, securityLogCategories } from './securityLog.js';
 import { beijingTime } from './utils.js';
 import { saveFile } from './saveFile.js';
+import { addPasskey, deviceName, passkeyErrorMessage, passkeySupported } from './passkey.js';
 import './settings.css';
 
 const certPath = '/settings/client-certs';
@@ -12,10 +13,10 @@ const categoryStorageKey = 'ledger-settings-category';
 
 // The settings page's left-hand menu; each entry shows only its own sections.
 const settingsCategories = [
-  { key: 'account', label: '账号与密码', icon: UserRound, description: '修改登录密码。需要当前密码和 Google Authenticator 验证码；修改后其他设备上的登录会退出。' },
+  { key: 'account', label: '账号与登录', icon: UserRound, description: '通行密钥：用指纹、面容或锁屏密码一步登录，登录页优先使用。修改密码：需要当前密码和 Google Authenticator 验证码，修改后其他设备上的登录会退出。' },
   { key: 'access', label: '访问控制', icon: KeyRound, description: '设备证书：让 IP 不固定的手机安全访问系统，不用逐个开放 IP 白名单。填报端口：让客户经理在外网打开填报链接（用域名对外部署时不需要）。' },
   { key: 'backup', label: '备份与恢复', icon: DatabaseBackup, description: '导入前和每周自动备份整个数据库；导错文件时回退台账类数据、战客清单或全量集团清单，回退也可以撤销。' },
-  { key: 'log', label: '安全日志', icon: ScrollText, description: '登录、修改密码、设置页验证码、证书和端口、备份下载与回退的操作记录。' }
+  { key: 'log', label: '安全日志', icon: ScrollText, description: '登录、修改密码、通行密钥、设置页验证码、证书和端口、备份下载与回退的操作记录。' }
 ];
 
 function savedCategory() {
@@ -554,6 +555,131 @@ function FillPortSection({ reloadKey, onCode }) {
   );
 }
 
+// The signed-in account's passkeys. Adding one on this device needs nothing more within ten
+// minutes of signing in, the authenticator code after that. Removing one asks for a second click.
+function PasskeyPanel() {
+  const supported = passkeySupported();
+  const [state, setState] = useState({ loading: true, data: null, error: '' });
+  const [form, setForm] = useState({ name: deviceName(), code: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+  const [confirming, setConfirming] = useState(null);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    requestJson('/auth/passkeys/list', jsonBody('POST', {}))
+      .then((data) => active && setState({ loading: false, data, error: '' }))
+      .catch((failure) => active && setState({ loading: false, data: null, error: failure.message }));
+    return () => { active = false; };
+  }, [reload]);
+
+  async function add(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setDone('');
+    try {
+      const added = await addPasskey({ name: form.name, code: state.data?.codeRequired ? form.code : '' });
+      setDone(`已添加“${added.name}”。下次在 ${added.rpId} 登录时可以直接用通行密钥。`);
+      setForm({ name: '', code: '' });
+      setReload((value) => value + 1);
+    } catch (failure) {
+      setError(passkeyErrorMessage(failure));
+      setForm((current) => ({ ...current, code: '' }));
+      if (failure?.data?.codeRequired) setReload((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(item) {
+    if (confirming !== item.id) {
+      setConfirming(item.id);
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setDone('');
+    try {
+      await requestJson(`/auth/passkeys/${item.id}`, { method: 'DELETE' });
+      setDone(`已删除“${item.name}”。设备或密码管理器里的那一条也可以一并删掉。`);
+      setConfirming(null);
+      setReload((value) => value + 1);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const data = state.data;
+  const usable = supported && data?.available;
+  const unavailable = !supported
+    ? '当前浏览器或网址不能使用通行密钥。请用域名、通过受信任的 HTTPS 证书打开系统后再添加。'
+    : data && !data.available ? data.reason : '';
+
+  return (
+    <div className="settings-password">
+      {state.loading && <p className="subtle" role="status">正在读取通行密钥…</p>}
+      <InlineError message={state.error} onRetry={() => setReload((value) => value + 1)} />
+      {data && (data.items.length === 0 ? (
+        <p className="subtle settings-first">还没有通行密钥。</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="settings-table settings-passkeys">
+            <thead><tr><th>名称</th><th>网址</th><th>添加时间</th><th>最近使用</th><th aria-label="操作" /></tr></thead>
+            <tbody>
+              {data.items.map((item) => (
+                <tr key={item.id}>
+                  <td className="settings-wrap-cell">{item.name}</td>
+                  <td>{item.rpId}</td>
+                  <td>{beijingTime(item.createdAt)}</td>
+                  <td>{item.lastUsedAt ? beijingTime(item.lastUsedAt) : '—'}</td>
+                  <td>
+                    <button type="button" className={confirming === item.id ? 'settings-danger' : ''} disabled={busy} onClick={() => remove(item)} onBlur={() => setConfirming(null)}>
+                      <Trash2 size={14} /> {confirming === item.id ? '确认删除' : '删除'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      {unavailable && <p className="subtle">{unavailable}</p>}
+      {usable && (
+        <form onSubmit={add} className="settings-passkey-add">
+          <div className="settings-fields">
+            <label>
+              名称
+              <input maxLength={40} disabled={busy} placeholder="例如 我的手机" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+            </label>
+            {data.codeRequired && (
+              <label>
+                Google Authenticator 验证码
+                <input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="\d{6}" disabled={busy} value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} />
+              </label>
+            )}
+          </div>
+          <InlineError message={error} />
+          <div className="settings-actions">
+            {done && <span className="subtle" role="status">{done}</span>}
+            <button type="submit" className="primary" disabled={busy}><Fingerprint size={16} /> {busy ? '请在设备上确认…' : '在这台设备上添加通行密钥'}</button>
+          </div>
+        </form>
+      )}
+      {!usable && (error || done) && (
+        <>
+          <InlineError message={error} />
+          {done && <p className="subtle" role="status">{done}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 const emptyPassword = { current: '', next: '', confirm: '', code: '' };
 
 // The signed-in account's password. The current password and the authenticator code are both
@@ -804,6 +930,20 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
           </div>
 
           <InlineError message={error} onRetry={reload} />
+          {category === 'account' && (
+            <Section
+              title="通行密钥"
+              description={(
+                <>
+                  <p>添加后，登录页优先使用通行密钥：验证指纹、面容或锁屏密码即可登录，不用再输入账号、密码和验证码。</p>
+                  <p>通行密钥只在添加它的网址上有效。用 IP 地址打开系统时仍用账号密码登录。</p>
+                  <p>手机丢失或换设备时，请在这里删除对应的通行密钥。</p>
+                </>
+              )}
+            >
+              <PasskeyPanel />
+            </Section>
+          )}
           {category === 'account' && (
             <Section
               title="修改密码"

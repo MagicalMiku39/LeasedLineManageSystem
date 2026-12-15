@@ -1,7 +1,7 @@
 export const securityLogCategories = [
   { value: '', label: '全部事件' },
   { value: 'login', label: '登录' },
-  { value: 'account', label: '修改密码' },
+  { value: 'account', label: '密码与通行密钥' },
   { value: 'code', label: '设置页验证码' },
   { value: 'cert', label: '证书与端口' },
   { value: 'backup', label: '数据备份' },
@@ -12,6 +12,9 @@ export const securityEventLabels = {
   login_success: '登录成功',
   login_failed: '登录失败',
   login_locked: '登录已锁定',
+  passkey_failed: '通行密钥登录失败',
+  passkey_added: '添加通行密钥',
+  passkey_removed: '删除通行密钥',
   password_changed: '修改密码',
   password_change_failed: '修改密码失败',
   code_failed: '验证码错误',
@@ -38,7 +41,7 @@ export const securityEventLabels = {
 };
 
 const alertEvents = new Set([
-  'login_failed', 'login_locked', 'code_failed', 'code_locked', 'code_reused', 'password_change_failed',
+  'login_failed', 'login_locked', 'passkey_failed', 'code_failed', 'code_locked', 'code_reused', 'password_change_failed',
   'share_bad_token', 'share_blocked', 'share_denied', 'share_opened_many'
 ]);
 
@@ -46,6 +49,7 @@ const alertEvents = new Set([
 const alertPhrases = {
   login_failed: (count) => `登录失败 ${count} 次`,
   login_locked: (count) => `登录被锁定 ${count} 次`,
+  passkey_failed: (count) => `通行密钥登录失败 ${count} 次`,
   code_failed: (count) => `验证码错误 ${count} 次`,
   code_locked: (count) => `验证码被锁定 ${count} 次`,
   code_reused: (count) => `验证码被重复使用 ${count} 次`,

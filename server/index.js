@@ -49,6 +49,16 @@ import {
   sessionKey,
   verifyUserCode
 } from './lib/auth.js';
+import {
+  listPasskeys,
+  loginOptions as passkeyLoginOptions,
+  loginWithPasskey,
+  passkeyStatus,
+  registerOptions as passkeyRegisterOptions,
+  registerPasskey,
+  removePasskey,
+  shouldSuggestPasskey
+} from './lib/passkey.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3001);
@@ -104,7 +114,7 @@ app.use(express.json({ limit: '2mb' }));
 app.use(compressJson());
 
 app.get('/api/auth/status', (req, res) => {
-  res.json({ ...authStatus(), user: currentUser(req) });
+  res.json({ ...authStatus(), ...passkeyStatus(), user: currentUser(req) });
 });
 
 app.post('/api/auth/setup', (req, res) => {
@@ -119,9 +129,26 @@ app.post('/api/auth/login', (req, res) => {
   try {
     const result = loginAuth(req.body || {}, requestSource(req));
     res.setHeader('Set-Cookie', result.cookie);
-    res.json({ user: result.user });
+    res.json({ user: result.user, suggestPasskey: shouldSuggestPasskey(result.userId, req) });
   } catch (error) {
     if (error.status) console.warn(`Login locked from ${requestSource(req)}`);
+    res.status(error.status || 401).json({ error: error.message });
+  }
+});
+
+// 通行密钥: signing in needs no account name, the passkey says whose it is.
+app.post('/api/auth/passkey/login-options', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(passkeyLoginOptions(req));
+});
+
+app.post('/api/auth/passkey/login', (req, res) => {
+  try {
+    const result = loginWithPasskey(req.body || {}, requestSource(req));
+    res.setHeader('Set-Cookie', result.cookie);
+    res.json({ user: result.user });
+  } catch (error) {
+    if (error.status === 429) console.warn(`Passkey login locked from ${requestSource(req)}`);
     res.status(error.status || 401).json({ error: error.message });
   }
 });
@@ -173,6 +200,20 @@ app.use('/api/settings/fill-port', fillPort.createRouter({
   openOutside: systemOpenOutside
 }));
 app.use('/api/share-links', shareService.adminRouter);
+
+const passkeyRoute = (handler) => (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(handler(req));
+  } catch (error) {
+    res.status(error.status || 400).json({ error: error.message, ...(error.codeRequired ? { codeRequired: true } : {}) });
+  }
+};
+// POST so the browser sends Origin, which tells the address the passkeys are for.
+app.post('/api/auth/passkeys/list', passkeyRoute((req) => listPasskeys(req)));
+app.post('/api/auth/passkeys/options', passkeyRoute((req) => passkeyRegisterOptions(req, req.body || {}, requestSource(req))));
+app.post('/api/auth/passkeys', passkeyRoute((req) => registerPasskey(req, req.body || {}, requestSource(req))));
+app.delete('/api/auth/passkeys/:id', passkeyRoute((req) => removePasskey(req, req.params.id, requestSource(req))));
 
 app.post('/api/auth/password', (req, res) => {
   try {

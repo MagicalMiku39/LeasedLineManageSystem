@@ -56,7 +56,7 @@ function App() {
   // What went wrong since the last login (failed logins, odd use of fill links); hidden once seen.
   const [securityAlert, setSecurityAlert] = useState(null);
   // An expired session sends the user back to the login form instead of showing stale data.
-  const handleUnauthorized = useCallback(() => setAuth({ loading: false, configured: true, user: null, error: '' }), []);
+  const handleUnauthorized = useCallback(() => setAuth((current) => ({ ...current, loading: false, configured: true, user: null, error: '' })), []);
 
   const ledger = useLedger({ enabled: signedIn, kpiMode, month, onUnauthorized: handleUnauthorized });
   const statsResource = useLedgerStats({ enabled: signedIn, month, kpiMode, onUnauthorized: handleUnauthorized });
@@ -100,7 +100,7 @@ function App() {
     setAuth((current) => ({ ...current, loading: true, error: '' }));
     try {
       const data = await requestJson('/auth/status');
-      setAuth({ loading: false, configured: data.configured, user: data.user || null, error: '' });
+      setAuth({ loading: false, configured: data.configured, passkeys: Boolean(data.passkeys), user: data.user || null, error: '' });
     } catch (error) {
       setAuth((current) => ({ ...current, loading: false, error: error.message }));
     }
@@ -115,7 +115,8 @@ function App() {
       await requestJson('/auth/logout', jsonBody('POST', {}));
       setNotice(null);
       setSelected(null);
-      setAuth({ loading: false, configured: true, user: null, error: '' });
+      // Read again: a passkey added while signed in makes the login page offer it first.
+      await loadAuthStatus();
     } catch (error) {
       setNotice({ tone: 'error', text: `退出失败：${error.message}` });
     }
@@ -331,7 +332,7 @@ function App() {
   }
 
   if (!auth.user) {
-    return <LoginView onLogin={(user) => setAuth({ loading: false, configured: true, user, error: '' })} />;
+    return <LoginView passkeys={auth.passkeys} onLogin={(user) => setAuth((current) => ({ ...current, loading: false, configured: true, user, error: '' }))} />;
   }
 
   function renderView() {

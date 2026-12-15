@@ -205,6 +205,11 @@
   overflow-wrap: anywhere;
 }
 
+.settings-passkeys + .settings-passkey-add,
+.table-scroll + .settings-passkey-add {
+  margin-top: 16px;
+}
+
 .settings-table .numeric {
   text-align: right;
   font-variant-numeric: tabular-nums;

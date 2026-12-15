@@ -8,8 +8,8 @@ const defaultPageSize = 50;
 const maxPageSize = 200;
 
 const categories = {
-  login: ['login_success', 'login_failed', 'login_locked'],
-  account: ['password_changed', 'password_change_failed'],
+  login: ['login_success', 'login_failed', 'login_locked', 'passkey_failed'],
+  account: ['password_changed', 'password_change_failed', 'passkey_added', 'passkey_removed'],
   code: ['code_failed', 'code_locked', 'code_reused'],
   cert: ['ca_created', 'port_changed', 'cert_issued', 'cert_revoked', 'fill_port_changed'],
   backup: ['backup_created', 'backup_downloaded', 'backup_restored', 'backup_deleted'],
@@ -76,7 +76,7 @@ export function listSecurityEvents({ category, before, limit } = {}) {
 
 // Events that deserve a look: someone failing to get in, or a link being used oddly.
 export const alertEvents = [
-  'login_failed', 'login_locked', 'code_failed', 'code_locked', 'code_reused', 'password_change_failed',
+  'login_failed', 'login_locked', 'passkey_failed', 'code_failed', 'code_locked', 'code_reused', 'password_change_failed',
   'share_bad_token', 'share_blocked', 'share_denied', 'share_opened_many'
 ];
 
