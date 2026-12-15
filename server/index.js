@@ -32,6 +32,7 @@ import { createGroupsRouter } from './lib/groups.js';
 import { createShareService } from './lib/share.js';
 import { createExtensionRouter } from './lib/extension.js';
 import { createFillPort, securityHeaders } from './lib/fill-port.js';
+import { createAccessControl } from './lib/access-control.js';
 import { createWorkbenchRouter } from './lib/workbench.js';
 import { clientCertPaths, createClientCertListener, requestSource } from './lib/client-cert.js';
 import { readClientCertSettings } from './lib/client-cert-admin.js';
@@ -89,6 +90,13 @@ app.use((_req, res, next) => {
   for (const [name, value] of Object.entries(securityHeaders(httpsEnabled))) res.setHeader(name, value);
   next();
 });
+// Published on a domain behind one reverse proxy: company addresses get the system, everyone else
+// only fill links (ALLOWED_IPS, see 部署说明 section 13). Without ALLOWED_IPS nothing changes.
+const accessControl = createAccessControl({
+  fillApp: () => fillPort.app(),
+  fillPortOn: () => fillPort.readSettings().enabled
+});
+app.use(accessControl.middleware);
 app.use(express.json({ limit: '2mb' }));
 app.use(compressJson());
 
@@ -129,6 +137,14 @@ app.use(['/fill', '/api/fill'], (_req, res, next) => {
 
 // The optional outside port that serves fill links and nothing else.
 const fillPort = createFillPort({ db, distDir, secure: () => httpsEnabled });
+
+// While the separate fill port is on, fill links are answered there and nowhere else: this app
+// (the main port, and the device certificate port that serves the same app) stops serving them.
+const fillOnlyOnFillPortMessage = '填报链接只能通过填报地址打开';
+app.use(['/fill', '/api/fill'], (_req, res, next) => {
+  if (!fillPort.readSettings().enabled) return next();
+  res.status(404).json({ error: fillOnlyOnFillPortMessage });
+});
 
 // Fill links are reached with their token alone, so they sit in front of the login check.
 const shareService = createShareService({

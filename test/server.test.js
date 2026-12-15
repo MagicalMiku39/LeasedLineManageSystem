@@ -2035,10 +2035,21 @@ test('the fill port serves fill links and nothing else, and mailed links use its
   assert.equal(tooBig.status, 413);
   const shell = await outside(`/fill/${link[1]}`);
   assert.equal([200, 404].includes(shell.status), true, 'the page itself, where the client has been built');
+  // While the port is on, the main port no longer answers fill links: the fill port is the only way in.
+  for (const path of [`/api/fill/${link[1]}`, `/fill/${link[1]}`]) {
+    const refused = await request(path);
+    assert.equal(refused.status, 404, path);
+    assert.equal((await refused.json()).error, '填报链接只能通过填报地址打开', path);
+  }
+  const mainWrite = await request(`/api/fill/${link[1]}/lines/${lineId}`, { method: 'POST', body: { contract_no: 'FP-2' } });
+  assert.equal(mainWrite.status, 404);
+  assert.equal(db.prepare('SELECT contract_no FROM leased_line WHERE id = ?').get(lineId).contract_no, 'FP-1');
 
   // Closing it takes effect at once, and links go back to the sender's own address.
   assert.equal((await save({ enabled: false, port, publicUrl: 'https://fill.example.com:9443' })).status, 200);
   await assert.rejects(outside('/api/fill/x'));
+  const servedAgain = await request(`/api/fill/${link[1]}`);
+  assert.equal(servedAgain.status, 200, 'with the port off, the main port serves fill links again');
   assert.equal((await (await request('/api/share-links')).json()).linkBase, '');
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM security_log WHERE event = 'fill_port_changed'").get().count, 2);
 
