@@ -150,6 +150,7 @@ app.use(['/fill', '/api/fill'], (_req, res, next) => {
 const shareService = createShareService({
   db,
   linkBase: fillPort.linkBase,
+  openOutside: () => accessControl.enabled,
   currentUser,
   updateLine,
   kpi: () => kpiRouter,
@@ -165,7 +166,8 @@ app.use('/api/settings/fill-port', fillPort.createRouter({
   currentUser,
   verifyCode: verifyUserCode,
   logEvent: logSecurityEvent,
-  otherPorts: () => [readClientCertSettings(clientCertFiles).port]
+  otherPorts: () => [readClientCertSettings(clientCertFiles).port],
+  openOutside: () => accessControl.enabled
 }));
 app.use('/api/share-links', shareService.adminRouter);
 

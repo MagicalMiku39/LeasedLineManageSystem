@@ -38,7 +38,7 @@ const hashToken = (token) => crypto.createHash('sha256').update(String(token)).d
  * expires or is revoked. Only the token's hash is stored, so a link cannot be read back out of
  * the database; every write goes through the same code as a signed-in edit and is logged.
  */
-export function createShareService({ db, currentUser, updateLine, kpi, extensions = () => null, productTypes, logEvent = () => {}, mail = agentMail, linkBase = (fallback) => fallback }) {
+export function createShareService({ db, currentUser, updateLine, kpi, extensions = () => null, productTypes, logEvent = () => {}, mail = agentMail, linkBase = (fallback) => fallback, openOutside = () => false }) {
   db.exec(`
   CREATE TABLE IF NOT EXISTS share_link (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -97,7 +97,9 @@ export function createShareService({ db, currentUser, updateLine, kpi, extension
     const managers = db.prepare("SELECT DISTINCT manager_name AS name FROM leased_line WHERE COALESCE(manager_name, '') <> '' ORDER BY manager_name").all().map((row) => row.name);
     res.json({ links, managers, emails: Object.fromEntries(managers.map((name) => [name, emailOf(name)]).filter(([, email]) => email)), scopes: Object.entries(shareScopes).map(([key, label]) => ({ key, label })), maxDays,
       // Set while the fill port is on: links then start with the public address.
-      linkBase: linkBase('') });
+      linkBase: linkBase(''),
+      // True when the system's own address already opens fill links to everyone (ALLOWED_IPS).
+      openOutside: openOutside() });
   });
 
   // The address saved for a manager on the arrears warning page, by job number or by name.
@@ -169,7 +171,7 @@ export function createShareService({ db, currentUser, updateLine, kpi, extension
       `有效期至 ${expires}（北京时间），过期后链接失效。`,
       '打开链接不需要登录，只显示您名下的内容，每次保存都会留下记录。',
       '这是您的专属链接，拿到链接的人都能填写，请不要转发。',
-      '需要在能打开专线台账管理系统的网络内使用。'
+      ...(linkBase('') || openOutside() ? [] : ['需要在能打开专线台账管理系统的网络内使用。'])
     ].join('\n');
     try {
       const result = await mail.send({ recipient, subject: `专线填报链接｜${link.manager_name}｜有效期至 ${expires}`, body, copy: false });
@@ -432,7 +434,8 @@ export function createShareService({ db, currentUser, updateLine, kpi, extension
     scopeLabels: shareScopes,
     // Scopes worth adding for this manager on top of the usual ones: 延伸 projects to fill in.
     extraScopes: (manager) => (extensions()?.pendingOf(manager).length ? ['extension'] : []),
-    base: (fallback) => linkBase(fallback)
+    base: (fallback) => linkBase(fallback),
+    openOutside: () => openOutside()
   };
 
   return {

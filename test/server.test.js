@@ -1844,6 +1844,7 @@ test('fill links by mail: each manager gets their own link, with no copies, and 
   assert.deepEqual(sent.map((message) => [message.recipient, message.copy, message.cc]), [['jia@example.com', false, undefined], ['yi@example.com', false, undefined]]);
   // The mailed link is that manager's own and works.
   const link = /https:\/\/ledger\.example\.com:3443\/fill\/([A-Za-z0-9_-]{43})/.exec(sent[0].body);
+  assert.match(sent[0].body, /需要在能打开专线台账管理系统的网络内使用/, 'links on the system address work only where the system opens');
   assert.ok(link, 'the message carries the link');
   assert.match(sent[0].subject, /专线填报链接｜邮件经理甲｜有效期至 /);
   assert.match(sent[0].body, /台账补充信息、商机进度/);
@@ -1884,7 +1885,7 @@ test('the arrears summary can carry the manager\'s own fill link', async (t) => 
   const mine = (data) => data.managers.find((item) => item.manager === '附链经理');
 
   const first = await preview();
-  assert.deepEqual(first.fillLink, { days: 7, scopes: ['台账补充信息', '商机进度'], base: '' });
+  assert.deepEqual(first.fillLink, { days: 7, scopes: ['台账补充信息', '商机进度'], base: '', openOutside: false });
   // A bad address makes no link and sends nothing; the preview can still be sent.
   const refused = await send(mine(first).id, { withLink: true, origin: 'not-a-url' });
   assert.equal(refused.status, 400);
@@ -2022,6 +2023,7 @@ test('the fill port serves fill links and nothing else, and mailed links use its
   const mailed = await request('/api/share-links/send', { method: 'POST', body: { manager: '端口经理', scopes: ['ledger'], days: 3, origin: 'https://10.0.0.5:3443' } });
   assert.equal(mailed.status, 201);
   const link = /https:\/\/fill\.example\.com:9443\/fill\/([A-Za-z0-9_-]{43})/.exec(sent[0].body);
+  assert.doesNotMatch(sent[0].body, /网络内使用/, 'a link on the fill port opens anywhere');
   assert.ok(link, 'the public address, not the one the sender was using');
   assert.equal((await (await request('/api/share-links')).json()).linkBase, 'https://fill.example.com:9443');
   const page = await outside(`/api/fill/${link[1]}`);
@@ -2051,6 +2053,8 @@ test('the fill port serves fill links and nothing else, and mailed links use its
   const servedAgain = await request(`/api/fill/${link[1]}`);
   assert.equal(servedAgain.status, 200, 'with the port off, the main port serves fill links again');
   assert.equal((await (await request('/api/share-links')).json()).linkBase, '');
+  assert.equal((await (await request('/api/share-links')).json()).openOutside, false, 'without ALLOWED_IPS the system address is not open to everyone');
+  assert.equal((await (await request('/api/settings/fill-port')).json()).openOutside, false);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM security_log WHERE event = 'fill_port_changed'").get().count, 2);
 
   db.exec("DELETE FROM share_submission; DELETE FROM share_link_source; DELETE FROM share_link; DELETE FROM fill_port_settings; DELETE FROM change_log WHERE leased_line_id IN (SELECT id FROM leased_line WHERE group_product_code = 'FPL1'); DELETE FROM leased_line WHERE group_product_code = 'FPL1'; DELETE FROM warning_mail_contact WHERE manager_key = 'job:FPJ'; DELETE FROM auth_attempt");

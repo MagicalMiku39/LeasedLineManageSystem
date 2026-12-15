@@ -134,10 +134,10 @@ export function createFillPort({ db, distDir, limits = defaultConnectionLimits, 
   const status = () => ({ secure: Boolean(tls), running: Boolean(server), port: runningPort, reservedPorts });
 
   /** Settings page API: only from the main port, and a change asks for the authenticator code. */
-  function createRouter({ currentUser, verifyCode, logEvent = () => {}, otherPorts = () => [] }) {
+  function createRouter({ currentUser, verifyCode, logEvent = () => {}, otherPorts = () => [], openOutside = () => false }) {
     const router = Router();
     router.get('/', (req, res) => {
-      res.json({ readOnly: requestSource(req).startsWith('cert:'), settings: readSettings(), listener: status() });
+      res.json({ readOnly: requestSource(req).startsWith('cert:'), settings: readSettings(), listener: status(), openOutside: openOutside() });
     });
     router.put('/', async (req, res) => {
       if (requestSource(req).startsWith('cert:')) return res.status(403).json({ error: '通过设备证书端口登录时不能修改填报端口，请从公司网络访问' });
