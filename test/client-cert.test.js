@@ -365,6 +365,20 @@ test('behind a local reverse proxy the real address comes from X-Real-IP, only w
     assert.equal(requestSource(fakeRequest('127.0.0.1')), 'ip:127.0.0.1');
     // A device certificate still wins.
     assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '203.0.113.7' }, 'ab:cd')), `cert:${normalizeSerial('ab:cd')}`);
+    // loopback mode does not believe CF-Connecting-IP.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '162.158.1.2', 'cf-connecting-ip': '203.0.113.7' })), 'ip:162.158.1.2');
+
+    process.env.TRUST_PROXY = 'cloudflare';
+    // Through Cloudflare (IPv4 and IPv6 edges): the visitor is in CF-Connecting-IP.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '162.158.1.2', 'cf-connecting-ip': '203.0.113.7' })), 'ip:203.0.113.7');
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '2606:4700::1', 'cf-connecting-ip': '2001:db8::5' })), 'ip:2001:db8::5');
+    // Straight to the server, bypassing Cloudflare: a forged CF-Connecting-IP is ignored.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '198.51.100.9', 'cf-connecting-ip': '203.0.113.7' })), 'ip:198.51.100.9');
+    // Cloudflare without a usable header: the edge address, never something made up.
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '162.158.1.2', 'cf-connecting-ip': 'cert:01' })), 'ip:162.158.1.2');
+    // Not from this machine: headers are ignored, as in loopback mode.
+    assert.equal(requestSource(fakeRequest('162.158.1.2', { 'x-real-ip': '162.158.1.2', 'cf-connecting-ip': '203.0.113.7' })), 'ip:162.158.1.2');
+    assert.equal(requestSource(fakeRequest('127.0.0.1', { 'x-real-ip': '203.0.113.7' }, 'ab:cd')), `cert:${normalizeSerial('ab:cd')}`);
   } finally {
     if (before === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = before;

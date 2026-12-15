@@ -21,7 +21,7 @@ async function serve(options) {
     const response = await fetch(`${base}${path}`, { headers: visitor ? { 'X-Real-IP': visitor } : {} });
     return [response.status, await response.text()];
   };
-  return { visit, close: () => new Promise((resolve) => server.close(resolve)), access };
+  return { visit, base, close: () => new Promise((resolve) => server.close(resolve)), access };
 }
 
 function withTrustProxy(run) {
@@ -121,3 +121,24 @@ test('without ALLOWED_IPS nothing changes, and device certificates pass on their
   middleware(fromPhone, {}, () => { passed = true; });
   assert.equal(passed, true);
 }));
+
+test('behind Cloudflare the company is recognised, and a forged header from outside is not', async () => {
+  const before = process.env.TRUST_PROXY;
+  process.env.TRUST_PROXY = 'cloudflare';
+  const { base, close } = await serve({ allowedIps: '203.0.113.7', acmeWebroot: '' });
+  const visit = async (path, headers) => {
+    const response = await fetch(`${base}${path}`, { headers });
+    return [response.status, await response.text()];
+  };
+  try {
+    assert.deepEqual(await visit('/api/ledger', { 'X-Real-IP': '172.70.1.1', 'CF-Connecting-IP': '203.0.113.7' }), [200, 'main /api/ledger']);
+    assert.deepEqual(await visit('/api/ledger', { 'X-Real-IP': '172.70.1.1', 'CF-Connecting-IP': '198.51.100.9' }), [403, outsideRefusal]);
+    assert.deepEqual(await visit('/fill/abcDEF_1', { 'X-Real-IP': '172.70.1.1', 'CF-Connecting-IP': '198.51.100.9' }), [200, 'fill /fill/abcDEF_1']);
+    // Someone going straight to the server with a made-up header stays an outsider.
+    assert.deepEqual(await visit('/api/ledger', { 'X-Real-IP': '198.51.100.9', 'CF-Connecting-IP': '203.0.113.7' }), [403, outsideRefusal]);
+  } finally {
+    await close();
+    if (before === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = before;
+  }
+});

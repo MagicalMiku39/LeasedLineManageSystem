@@ -2055,6 +2055,14 @@ test('the fill port serves fill links and nothing else, and mailed links use its
   assert.equal((await (await request('/api/share-links')).json()).linkBase, '');
   assert.equal((await (await request('/api/share-links')).json()).openOutside, false, 'without ALLOWED_IPS the system address is not open to everyone');
   assert.equal((await (await request('/api/settings/fill-port')).json()).openOutside, false);
+  const trustBefore = process.env.TRUST_PROXY;
+  process.env.TRUST_PROXY = 'cloudflare';
+  try {
+    assert.equal((await (await request('/api/share-links')).json()).openOutside, true, 'behind Cloudflare the domain is public');
+  } finally {
+    if (trustBefore === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = trustBefore;
+  }
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM security_log WHERE event = 'fill_port_changed'").get().count, 2);
 
   db.exec("DELETE FROM share_submission; DELETE FROM share_link_source; DELETE FROM share_link; DELETE FROM fill_port_settings; DELETE FROM change_log WHERE leased_line_id IN (SELECT id FROM leased_line WHERE group_product_code = 'FPL1'); DELETE FROM leased_line WHERE group_product_code = 'FPL1'; DELETE FROM warning_mail_contact WHERE manager_key = 'job:FPJ'; DELETE FROM auth_attempt");

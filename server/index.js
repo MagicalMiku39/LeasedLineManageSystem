@@ -96,6 +96,9 @@ const accessControl = createAccessControl({
   fillApp: () => fillPort.app(),
   fillPortOn: () => fillPort.readSettings().enabled
 });
+// Fill links on the system address open from anywhere: outsiders are let through to them (ALLOWED_IPS),
+// or the domain is public behind Cloudflare and who gets in is decided there (Cloudflare Access).
+const systemOpenOutside = () => accessControl.enabled || process.env.TRUST_PROXY === 'cloudflare';
 app.use(accessControl.middleware);
 app.use(express.json({ limit: '2mb' }));
 app.use(compressJson());
@@ -150,7 +153,7 @@ app.use(['/fill', '/api/fill'], (_req, res, next) => {
 const shareService = createShareService({
   db,
   linkBase: fillPort.linkBase,
-  openOutside: () => accessControl.enabled,
+  openOutside: systemOpenOutside,
   currentUser,
   updateLine,
   kpi: () => kpiRouter,
@@ -167,7 +170,7 @@ app.use('/api/settings/fill-port', fillPort.createRouter({
   verifyCode: verifyUserCode,
   logEvent: logSecurityEvent,
   otherPorts: () => [readClientCertSettings(clientCertFiles).port],
-  openOutside: () => accessControl.enabled
+  openOutside: systemOpenOutside
 }));
 app.use('/api/share-links', shareService.adminRouter);
 

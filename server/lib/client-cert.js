@@ -1,5 +1,5 @@
 import https from 'node:https';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -48,17 +48,45 @@ export function createSerialCheck(registryFile) {
 
 const loopbackAddresses = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
+// Cloudflare's published edge ranges (https://www.cloudflare.com/ips/, unchanged since 2023).
+const cloudflareRanges = [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+  '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+  '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32', '2405:8100::/32',
+  '2a06:98c0::/29', '2c0f:f248::/32'
+];
+const cloudflare = new BlockList();
+for (const range of cloudflareRanges) {
+  const [network, prefix] = range.split('/');
+  cloudflare.addSubnet(network, Number(prefix), isIP(network) === 6 ? 'ipv6' : 'ipv4');
+}
+
+export function isCloudflareAddress(address) {
+  const family = isIP(address);
+  return family !== 0 && cloudflare.check(address, family === 6 ? 'ipv6' : 'ipv4');
+}
+
 /**
  * The address the request came from. Behind a reverse proxy on the same machine (Nginx, e.g.
  * set up by 宝塔面板) every connection comes from 127.0.0.1, so with TRUST_PROXY=loopback the
  * proxy's X-Real-IP header is used instead. Only a connection from this machine is believed, so
  * a header sent from outside never counts; the proxy must overwrite X-Real-IP with $remote_addr.
+ *
+ * TRUST_PROXY=cloudflare also handles a domain proxied by Cloudflare (orange cloud): when the
+ * address the local proxy saw is one of Cloudflare's, the visitor is in CF-Connecting-IP.
+ * Anyone reaching the server directly is not in those ranges, so their own CF-Connecting-IP is
+ * ignored and they are judged by their real address.
  */
 export function clientAddress(req) {
   const address = req.socket.remoteAddress;
-  if (process.env.TRUST_PROXY !== 'loopback' || !loopbackAddresses.has(address)) return address;
+  const mode = process.env.TRUST_PROXY;
+  if ((mode !== 'loopback' && mode !== 'cloudflare') || !loopbackAddresses.has(address)) return address;
   const forwarded = String(req.headers?.['x-real-ip'] ?? '').trim();
-  return isIP(forwarded) ? forwarded : address;
+  if (!isIP(forwarded)) return address;
+  if (mode !== 'cloudflare' || !isCloudflareAddress(forwarded)) return forwarded;
+  const visitor = String(req.headers?.['cf-connecting-ip'] ?? '').trim();
+  return isIP(visitor) ? visitor : forwarded;
 }
 
 /** Who is asking: the device certificate when there is one, otherwise the IP address. */

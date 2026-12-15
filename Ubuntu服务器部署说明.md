@@ -289,5 +289,6 @@ Environment=ACME_WEBROOT=/www/wwwroot/域名
 3. **`ACME_WEBROOT`**：宝塔申请或续期 Let's Encrypt 证书（文件验证）时，验证文件写在站点目录下，但请求会被反向代理转给系统。设置为站点目录后，系统会直接返回 `/.well-known/acme-challenge/` 下的验证文件，任何来源都能访问，其他文件一律不返回。
 4. 填报端口保持关闭。填报链接会用系统地址生成，如 `https://域名/fill/…`。如果打开了填报端口，填报只能走那个端口，域名下的 `/fill/` 会被拒绝。
 5. 3443 不要对外开放，只让 Nginx 访问。设备证书端口要在握手时核对设备证书，不能经过 Nginx，继续直接对外（如 `https://域名:8443`）。
+6. **域名开了 Cloudflare 代理（橙色云）时**，把第 1 条改为 `TRUST_PROXY=cloudflare`。这时 Nginx 看到的是 Cloudflare 的地址，系统会在确认它属于 Cloudflare 公布的 IP 段（https://www.cloudflare.com/ips/ ，已内置）后，改用 Cloudflare 传来的 `CF-Connecting-IP`。绕过 Cloudflare 直接连服务器的人伪造这个头无效，仍按其真实 IP 判断。Cloudflare 会截断设备证书，所以设备证书端口不能经过它：给 App 单独用一个“仅 DNS”（灰色云）的子域名，如 `https://app.域名:8443`，并让证书同时包含这个子域名。不想暴露服务器 IP 时，可以关闭设备证书端口和 `ALLOWED_IPS`，改由 Cloudflare Access（Zero Trust）在前面验证使用人邮箱，`/fill`、`/api/fill`、`/assets`、`/.well-known/acme-challenge` 设为绕过；云平台安全组的 80、443 只放行 Cloudflare 的 IP 段，并设 `HOST=127.0.0.1`。
 
 配好后，用公司网络登录一次，在“设置 → 安全日志”里应看到真实 IP。再用手机流量打开 `https://域名/`，应显示“仅允许公司网络访问”，而填报链接能正常打开。

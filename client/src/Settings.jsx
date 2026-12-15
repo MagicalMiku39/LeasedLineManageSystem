@@ -13,7 +13,7 @@ const categoryStorageKey = 'ledger-settings-category';
 // The settings page's left-hand menu; each entry shows only its own sections.
 const settingsCategories = [
   { key: 'account', label: '账号与密码', icon: UserRound, description: '修改登录密码。需要当前密码和 Google Authenticator 验证码；修改后其他设备上的登录会退出。' },
-  { key: 'access', label: '访问控制', icon: KeyRound, description: '设备证书：让 IP 不固定的手机安全访问系统，不用逐个开放 IP 白名单。填报端口：让客户经理在外网打开填报链接（用域名部署并按公司 IP 限制访问时不需要）。' },
+  { key: 'access', label: '访问控制', icon: KeyRound, description: '设备证书：让 IP 不固定的手机安全访问系统，不用逐个开放 IP 白名单。填报端口：让客户经理在外网打开填报链接（用域名对外部署时不需要）。' },
   { key: 'backup', label: '备份与恢复', icon: DatabaseBackup, description: '导入前和每周自动备份整个数据库；导错文件时回退台账类数据、战客清单或全量集团清单，回退也可以撤销。' },
   { key: 'log', label: '安全日志', icon: ScrollText, description: '登录、修改密码、设置页验证码、证书和端口、备份下载与回退的操作记录。' }
 ];
@@ -518,7 +518,7 @@ function FillPortSection({ reloadKey, onCode }) {
         <>
           <p>让客户经理在公司网络外（比如手机上）也能打开填报链接。这个端口对外开放，但上面只有填报页：没有登录页、台账和设置，没有有效链接什么也看不到。</p>
           <p>防火墙和云平台安全组需要另外放行这个端口，这里改不了。</p>
-          {data?.openOutside && <p className="net-negative">本系统已按公司 IP 限制访问（ALLOWED_IPS），外网可以直接通过系统地址打开填报链接，不需要开启这个端口。开启后，系统地址将不再响应填报链接，已发出的链接会失效。</p>}
+          {data?.openOutside && <p className="net-negative">本系统已通过域名对外提供访问，外网可以直接通过系统地址打开填报链接，不需要开启这个端口。开启后，系统地址将不再响应填报链接，已发出的链接会失效。</p>}
         </>
       )}
     >
