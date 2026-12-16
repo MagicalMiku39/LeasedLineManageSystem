@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { markJoin, markUpsertSql } from './warning-marks.js';
 import { Router } from 'express';
 import { agentMail } from './agent-mail.js';
 import { addedStatuses, cancelledStatuses } from './ledger-rules.js';
@@ -106,8 +107,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare("UPDATE warning_mail_delivery SET status='queued', sent_at=? WHERE id=?").run(sentAt, delivery.id);
-      db.prepare(`INSERT INTO line_warning_mark VALUES (?, 'remind', ?, ?) ON CONFLICT(line_id) DO UPDATE SET
-        mark='remind', updated_by=excluded.updated_by, updated_at=excluded.updated_at`).run(report.lineId, delivery.actor, sentAt);
+      db.prepare(markUpsertSql).run('remind', delivery.actor, sentAt, report.lineId);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); return res.status(500).json({ error: '邮件已提交但记录保存失败，请核实邮箱发送记录后再操作' }); }
     res.json({ queued: true, recipient: report.recipient, sentAt });
@@ -145,7 +145,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     const emails = new Map(db.prepare('SELECT manager_key, email FROM warning_mail_contact').all().map((row) => [row.manager_key, row.email]));
     const candidates = db.prepare(`SELECT l.id, l.group_code, l.group_name, l.group_product_code, l.product_code, l.product_name,
         l.group_product_account_id, l.manager_name, l.manager_job_no, l.status_time, l.total_arrears
-      FROM ${source} l LEFT JOIN line_warning_mark m ON m.line_id = l.id
+      FROM ${source} l ${markJoin()}
       WHERE l.product_status_name = '停机' AND l.total_arrears > 0 AND COALESCE(m.mark, '') <> 'ignore'`).all();
     const byManager = new Map();
     let withoutManager = 0;
@@ -278,9 +278,8 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare("UPDATE warning_mail_digest SET status = 'queued', sent_at = ? WHERE id = ?").run(sentAt, delivery.id);
-      const mark = db.prepare(`INSERT INTO line_warning_mark SELECT ?, 'remind', ?, ? WHERE EXISTS (SELECT 1 FROM leased_line WHERE id = ?)
-        ON CONFLICT(line_id) DO UPDATE SET mark = 'remind', updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
-      for (const lineId of report.lineIds) mark.run(lineId, delivery.actor, sentAt, lineId);
+      const mark = db.prepare(markUpsertSql);
+      for (const lineId of report.lineIds) mark.run('remind', delivery.actor, sentAt, lineId);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); return res.status(500).json({ error: '邮件已提交但记录保存失败，请核实邮箱发送记录后再操作' }); }
     if (link) fillLinks.sent(link.id, report.recipient, { username: delivery.actor, source: requestSource(req), via: '欠费预警汇总' });

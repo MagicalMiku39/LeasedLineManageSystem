@@ -68,9 +68,9 @@ const sections = [
   {
     title: '资费信息',
     fields: [
-      ['actual_monthly_fee', '实际月资费'],
-      ['actual_yearly_fee', '实际年资费'],
-      ['one_time_fee', '单次出账费用'],
+      ['actual_monthly_fee', '实际月资费', 'amount'],
+      ['actual_yearly_fee', '实际年资费', 'amount'],
+      ['one_time_fee', '单次出账费用', 'amount'],
       ['one_time_fee_name', '单次费用名称'],
       ['one_time_fee_billing_month', '单次费用出账月份', 'month']
     ]
@@ -106,7 +106,6 @@ const sections = [
       ['operation_owner', '运维负责人'],
       ['business_owner', '商务负责人'],
       ['project_name', '项目归属'],
-      ['ledger_status', '台账状态'],
       ['remark', '备注', 'textarea']
     ]
   }
@@ -122,7 +121,7 @@ function ChangeLog({ logs, error, loading }) {
         <div className="log-item" key={log.id}>
           <div>
             <strong>{fieldLabels[log.field_name] || log.field_name}</strong>
-            <span>{log.change_source === 'batch' ? '批量编辑' : log.change_source === 'share' ? '链接填报' : '手动编辑'} · {log.changed_by || 'admin'}</span>
+            <span>{{ batch: '批量编辑', share: '链接填报', system: '跟随报表' }[log.change_source] || '手动编辑'} · {log.changed_by || 'admin'}</span>
           </div>
           <p>
             <em>{log.old_value || '空'}</em>
@@ -242,6 +241,9 @@ export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) 
     }
     if (type === 'textarea') {
       return <label key={key}>{label}<textarea value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} /></label>;
+    }
+    if (type === 'amount') {
+      return <label key={key}>{label}<input inputMode="decimal" placeholder="元，如 1200 或 1,200" value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} /></label>;
     }
     return (
       <label key={key}>

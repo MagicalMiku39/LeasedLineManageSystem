@@ -42,6 +42,7 @@ export const excelFieldMap = {
 
 export const excelHeaders = Object.keys(excelFieldMap);
 
+// Hand-kept fields. 台账状态 (ledger_status) is not one: it always follows the report's 产品状态.
 export const editableFields = [
   'actual_monthly_fee',
   'actual_yearly_fee',
@@ -58,7 +59,6 @@ export const editableFields = [
   'operation_owner',
   'business_owner',
   'project_name',
-  'ledger_status',
   'remark',
   'ipv4_address',
   'ipv4_mask',

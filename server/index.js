@@ -3,7 +3,7 @@ import multer from 'multer';
 import http from 'node:http';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { db, dbPath, nowIso } from './lib/db.js';
@@ -77,6 +77,38 @@ if (httpsEnabled && process.env.AUTH_COOKIE_SECURE === undefined) {
 }
 
 mkdirSync(uploadDir, { recursive: true });
+// Ledger uploads from before they were deleted after import: multer's 32-hex-digit temporary
+// names at the top of uploads/ (the revenue archive lives in its own folder and is kept).
+for (const entry of readdirSync(uploadDir, { withFileTypes: true })) {
+  if (entry.isFile() && /^[0-9a-f]{32}$/.test(entry.name)) rmSync(join(uploadDir, entry.name), { force: true });
+}
+
+/**
+ * 台账状态 follows the report's 产品状态 and is no longer edited by hand. A line an earlier hand
+ * edit left apart is brought back in line once, at start-up, with an entry in its change log.
+ */
+export function syncLedgerStatus(database = db) {
+  const apart = database.prepare('SELECT id, ledger_status, product_status_name FROM leased_line WHERE ledger_status IS NOT product_status_name').all();
+  if (!apart.length) return 0;
+  const at = nowIso();
+  const update = database.prepare('UPDATE leased_line SET ledger_status = ?, updated_at = ? WHERE id = ?');
+  const log = database.prepare(`INSERT INTO change_log (leased_line_id, field_name, old_value, new_value, changed_by, change_source)
+    VALUES (?, 'ledger_status', ?, ?, '系统', 'system')`);
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    for (const line of apart) {
+      update.run(line.product_status_name, at, line.id);
+      log.run(line.id, line.ledger_status, line.product_status_name);
+    }
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+  return apart.length;
+}
+const resynced = syncLedgerStatus();
+if (resynced) console.log(`台账状态 brought back to the report status on ${resynced} line(s)`);
 const backups = createBackupService({ db, dbPath });
 
 const maxLedgerUploadMb = 32;
@@ -235,6 +267,25 @@ const amountFields = new Set([
   'actual_yearly_fee',
   'one_time_fee'
 ]);
+const amountLabels = { actual_monthly_fee: '实际月资费', actual_yearly_fee: '实际年资费', one_time_fee: '单次出账费用' };
+
+/**
+ * An amount typed by hand: 1200, 1,200, 1200元 or ¥1200. Anything else is refused with a reason,
+ * never saved as empty: an amount the server cannot read used to wipe the one already there.
+ */
+export function parseAmount(value, label = '金额') {
+  if (value === undefined || value === null) return { value: null };
+  const typed = String(value).trim();
+  const text = typed.replace(/^[¥￥]\s*/, '').replace(/\s*元$/, '').replace(/[,，\s]/g, '');
+  if (text === '') return { value: null };
+  if (!/^-?\d+(\.\d+)?$/.test(text)) return { error: `${label}“${typed}”不是有效的金额` };
+  const number = Number(text);
+  if (number < 0) return { error: `${label}不能为负数` };
+  return { value: Math.round(number * 100) / 100 };
+}
+
+// What the change log keeps for a value: text as written, so 1200 reads 1200 and not 1200.0.
+const logText = (value) => (value === null || value === undefined ? null : String(value));
 
 const originalLedgerColumns = [
   'group_code',
@@ -539,6 +590,10 @@ app.post('/api/import', receiveLedgerFile, async (req, res) => {
     res.json({ ...result, forecastSuggestions: kpiRouter.countSuggestions(), backup: backup?.name ?? null, backupError });
   } catch (error) {
     res.status(400).json({ error: error.message });
+  } finally {
+    // The upload is a full customer list; once read, its rows live in the database (and the
+    // backup made just before), so the file itself is not kept.
+    rmSync(req.file.path, { force: true });
   }
 });
 
@@ -741,7 +796,13 @@ app.patch('/api/ledger/batch', (req, res) => {
   for (const field of editableFields) {
     if (Object.hasOwn(ipFields, field)) continue;
     if (Object.hasOwn(req.body.values || {}, field) && req.body.values[field] !== '') {
-      updates[field] = amountFields.has(field) ? numberOrNull(req.body.values[field]) : req.body.values[field] || null;
+      if (amountFields.has(field)) {
+        const amount = parseAmount(req.body.values[field], amountLabels[field]);
+        if (amount.error) return res.status(400).json({ error: amount.error });
+        updates[field] = amount.value;
+        continue;
+      }
+      updates[field] = req.body.values[field] || null;
     }
   }
 
@@ -751,6 +812,8 @@ app.patch('/api/ledger/batch', (req, res) => {
   }
 
   updates.updated_at = nowIso();
+  // The change log names the account that made the edit.
+  const editor = currentUser(req)?.username || 'admin';
   const columns = Object.keys(updates);
   const assignments = columns.map((column) => `${column} = ?`).join(', ');
   const update = db.prepare(`UPDATE leased_line SET ${assignments} WHERE id = ?`);
@@ -768,7 +831,7 @@ app.patch('/api/ledger/batch', (req, res) => {
       for (const [field, value] of Object.entries(updates)) {
         if (field === 'updated_at') continue;
         if (String(existing[field] ?? '') !== String(value ?? '')) {
-          log.run(id, field, existing[field] ?? null, value ?? null, 'admin', 'batch');
+          log.run(id, field, logText(existing[field]), logText(value), editor, 'batch');
         }
       }
     }
@@ -823,7 +886,13 @@ function updateLine(id, body = {}, { fields = editableFields, by = 'admin', sour
         updates[field] = checked.value;
         continue;
       }
-      updates[field] = amountFields.has(field) ? numberOrNull(body[field]) : body[field] || null;
+      if (amountFields.has(field)) {
+        const amount = parseAmount(body[field], amountLabels[field]);
+        if (amount.error) return { status: 400, json: { error: amount.error } };
+        updates[field] = amount.value;
+        continue;
+      }
+      updates[field] = body[field] || null;
     }
   }
 
@@ -842,7 +911,7 @@ function updateLine(id, body = {}, { fields = editableFields, by = 'admin', sour
   for (const [field, value] of Object.entries(updates)) {
     if (field === 'updated_at') continue;
     if (String(existing[field] ?? '') !== String(value ?? '')) {
-      log.run(id, field, existing[field] ?? null, value ?? null, by, source);
+      log.run(id, field, logText(existing[field]), logText(value), by, source);
       changes.push({ field, from: existing[field] ?? null, to: value ?? null });
     }
   }
@@ -851,7 +920,7 @@ function updateLine(id, body = {}, { fields = editableFields, by = 'admin', sour
 }
 
 app.patch('/api/ledger/:id', (req, res) => {
-  const result = updateLine(req.params.id, req.body || {});
+  const result = updateLine(req.params.id, req.body || {}, { by: currentUser(req)?.username || 'admin' });
   res.status(result.status).json(result.json);
 });
 
@@ -1038,14 +1107,16 @@ app.get('/api/stats', (req, res) => {
   const billablePlaceholders = billableStatuses.map(() => '?').join(', ');
 
   const total = db.prepare(`SELECT COUNT(*) AS count FROM ${source}`).get().count;
+  // The same status test as the list a card opens (statFilter active / cancelled), so the number
+  // on a card is the number of lines it shows.
   const active = db.prepare(
     `SELECT COUNT(*) AS count FROM ${source}
-     WHERE COALESCE(ledger_status, product_status_name, '') LIKE '%在用%'`
-  ).get().count;
+     WHERE COALESCE(product_status_name, ledger_status, '') = ?`
+  ).get(normalStatus).count;
   const cancelled = db.prepare(
     `SELECT COUNT(*) AS count FROM ${source}
-     WHERE COALESCE(ledger_status, product_status_name, '') LIKE '%销户%'`
-  ).get().count;
+     WHERE COALESCE(product_status_name, ledger_status, '') IN (${cancelledPlaceholders})`
+  ).get(...cancelledStatuses).count;
   const addedInMonth = db.prepare(
     `SELECT COUNT(*) AS count FROM ${source}
      WHERE start_time >= ? AND start_time < ?

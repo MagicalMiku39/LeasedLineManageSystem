@@ -754,15 +754,15 @@ test('new lines are offered to the forecast they may answer, and nothing counts 
   assert.equal(restored.landed_count, 0);
   assert.equal(forecastIn(await overview(), second).suggestions, 1);
 
-  // Through the real upload route the answer says how many are waiting. The route keeps its
-  // upload, so this removes only the one file this request added.
+  // Through the real upload route the answer says how many are waiting. The uploaded file is
+  // deleted once it has been read: the customer list is not kept on disk.
   const uploads = join(process.cwd(), 'uploads');
   const existing = new Set(readdirSync(uploads));
   importRows([line('OLD1'), line('OLD2', { '产品状态名称': '正式销户', '状态时间': `${year}-10-01` }), line('NEW1'), line('NEW2', { '产品名称': '传输专线' }), line('NEW3', { '产品名称': '其他产品' }), line('NEW4', { '集团编码': 'SUG2', '集团名称': '别的集团' })]);
   const form = new FormData();
   form.append('file', new Blob([readFileSync(path)]), 'suggest.xlsx');
   const uploaded = await request('/api/import', { method: 'POST', body: form });
-  for (const name of readdirSync(uploads)) if (!existing.has(name)) rmSync(join(uploads, name), { force: true });
+  assert.deepEqual(readdirSync(uploads).filter((name) => !existing.has(name)), [], 'the upload is gone after the import');
   assert.equal(uploaded.status, 200);
   assert.equal((await uploaded.json()).forecastSuggestions, 1);
 
@@ -2926,6 +2926,96 @@ test('a line keeps hand-entered IPv4 and IPv6 addresses: checked, tidied, logged
   assert.equal(db.prepare('SELECT ipv4_address FROM leased_line WHERE id = ?').get(id).ipv4_address, '10.1.1.1/30、10.1.1.2');
 
   db.exec(`DELETE FROM change_log WHERE leased_line_id = ${id}; DELETE FROM leased_line WHERE id = ${id}`);
+});
+
+test('amounts typed by hand are read with commas and 元, refused when unreadable instead of wiped, and edits name the account', async () => {
+  const id = Number(db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, actual_monthly_fee, updated_at)
+    VALUES ('AM001', '金额集团', 'AML1', '互联网专线', '正常在用', 800, ?)`).run(nowIso()).lastInsertRowid);
+  const patch = (body) => request(`/api/ledger/${id}`, { method: 'PATCH', body });
+  const fee = () => db.prepare('SELECT actual_monthly_fee, actual_yearly_fee, one_time_fee FROM leased_line WHERE id = ?').get(id);
+  assert.equal(serverModule.parseAmount('1,200').value, 1200);
+  assert.equal(serverModule.parseAmount('¥ 88.5').value, 88.5);
+  assert.equal(serverModule.parseAmount('').value, null);
+
+  assert.equal((await patch({ actual_monthly_fee: '1,200', actual_yearly_fee: '14400元', one_time_fee: '￥500.5' })).status, 200);
+  assert.deepEqual({ ...fee() }, { actual_monthly_fee: 1200, actual_yearly_fee: 14400, one_time_fee: 500.5 });
+  for (const typed of ['一千二', '1200/月', '12.5.3', '-100']) {
+    const refused = await patch({ actual_monthly_fee: typed });
+    assert.equal(refused.status, 400, typed);
+    assert.match((await refused.json()).error, /实际月资费/);
+  }
+  assert.equal(fee().actual_monthly_fee, 1200, 'an unreadable amount leaves the one there alone');
+  // Clearing on purpose still works.
+  assert.equal((await (await patch({ one_time_fee: '' })).json()).one_time_fee, null);
+  // Batch edit reads amounts the same way.
+  assert.equal((await request('/api/ledger/batch', { method: 'PATCH', body: { ids: [id], values: { actual_monthly_fee: 'abc' } } })).status, 400);
+  assert.equal((await request('/api/ledger/batch', { method: 'PATCH', body: { ids: [id], values: { actual_monthly_fee: '1,300' } } })).status, 200);
+  assert.equal(fee().actual_monthly_fee, 1300);
+
+  // The change log names the signed-in account, for single and batch edits alike.
+  const account = (await (await request('/api/auth/status')).json()).user.username;
+  const editors = db.prepare('SELECT DISTINCT changed_by, change_source FROM change_log WHERE leased_line_id = ? ORDER BY change_source').all(id).map((row) => [row.changed_by, row.change_source]);
+  assert.deepEqual(editors, [[account, 'batch'], [account, 'manual']]);
+  // Amounts read in the log as typed numbers: 800 → 1200, not 800.0 → 1200.0.
+  assert.deepEqual({ ...db.prepare("SELECT old_value, new_value FROM change_log WHERE leased_line_id = ? AND field_name = 'actual_monthly_fee' ORDER BY id LIMIT 1").get(id) }, { old_value: '800', new_value: '1200' });
+
+  db.exec(`DELETE FROM change_log WHERE leased_line_id = ${id}; DELETE FROM leased_line WHERE id = ${id}`);
+});
+
+test('a 提醒/忽略 mark covers one stop: when the line stops again later it shows as unmarked', async () => {
+  const id = Number(db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, status_time, total_arrears, manager_name, updated_at)
+    VALUES ('WM001', '标注集团', 'WML1', '互联网专线', '停机', '2026-03-01 00:00:00', 300, '标注经理', ?)`).run(nowIso()).lastInsertRowid);
+  const markOf = async () => (await (await request('/api/warnings?asOf=2026-10-01&kpiMode=1')).json()).rows.find((row) => row.id === id)?.mark;
+  const unmarked = async () => (await (await request('/api/workbench?kpiMode=1')).json()).warnings.unmarked;
+  const before = await unmarked();
+
+  assert.equal((await request(`/api/warnings/${id}`, { method: 'PATCH', body: { mark: 'ignore' } })).status, 200);
+  assert.equal(await markOf(), 'ignore');
+  assert.equal(await unmarked(), before - 1);
+  assert.equal(db.prepare('SELECT status_time FROM line_warning_mark WHERE line_id = ?').get(id).status_time, '2026-03-01 00:00:00', 'the mark keeps the stop it was for');
+
+  // The line came back and stopped again: the old 忽略 no longer hides it.
+  db.prepare("UPDATE leased_line SET status_time = '2026-08-15 00:00:00' WHERE id = ?").run(id);
+  assert.equal(await markOf(), 'unmarked');
+  assert.equal(await unmarked(), before);
+  // Marking it again covers the new stop.
+  await request(`/api/warnings/${id}`, { method: 'PATCH', body: { mark: 'remind' } });
+  assert.equal(await markOf(), 'remind');
+  // A mark brought back by a rollback without its stop still counts, as before.
+  db.prepare('UPDATE line_warning_mark SET status_time = NULL WHERE line_id = ?').run(id);
+  assert.equal(await markOf(), 'remind');
+
+  db.exec(`DELETE FROM line_warning_mark WHERE line_id = ${id}; DELETE FROM leased_line WHERE id = ${id}`);
+});
+
+test('台账状态 follows the report: not editable, re-synced once with a log entry, and the home cards count what their lists show', async () => {
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, updated_at)
+    VALUES ('LS001', '状态集团', ?, '互联网专线', ?, ?, ?)`);
+  // One line an earlier hand edit left apart from the report, as could exist before this change.
+  const apart = Number(insert.run('LSL1', '停机', '正常在用', nowIso()).lastInsertRowid);
+  const inLine = Number(insert.run('LSL2', '正式销户', '正式销户', nowIso()).lastInsertRowid);
+
+  // The home cards and the lists they open agree, whatever 台账状态 says.
+  const stats = await (await request('/api/stats?kpiMode=0')).json();
+  const listed = async (filter) => (await (await request(`/api/ledger?kpiMode=0&statFilter=${filter}&pageSize=100`)).json()).total;
+  assert.equal(stats.active, await listed('active'));
+  assert.equal(stats.cancelled, await listed('cancelled'));
+
+  // Brought back in line once, logged as following the report; lines already in line are untouched.
+  assert.equal(serverModule.syncLedgerStatus(db), 1);
+  assert.equal(db.prepare('SELECT ledger_status FROM leased_line WHERE id = ?').get(apart).ledger_status, '停机');
+  assert.deepEqual({ ...db.prepare('SELECT old_value, new_value, changed_by, change_source FROM change_log WHERE leased_line_id = ?').get(apart) },
+    { old_value: '正常在用', new_value: '停机', changed_by: '系统', change_source: 'system' });
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM change_log WHERE leased_line_id = ?').get(inLine).n, 0);
+  assert.equal(serverModule.syncLedgerStatus(db), 0, 'nothing left to do the second time');
+
+  // It can no longer be edited, alone or in a batch; other fields still can.
+  assert.equal((await request(`/api/ledger/${apart}`, { method: 'PATCH', body: { ledger_status: '正常在用' } })).status, 400);
+  assert.equal((await request('/api/ledger/batch', { method: 'PATCH', body: { ids: [apart], values: { ledger_status: '正常在用' } } })).status, 400);
+  const mixed = await (await request(`/api/ledger/${apart}`, { method: 'PATCH', body: { ledger_status: '正常在用', remark: '只改备注' } })).json();
+  assert.deepEqual([mixed.ledger_status, mixed.remark], ['停机', '只改备注']);
+
+  db.exec(`DELETE FROM change_log WHERE leased_line_id IN (${apart}, ${inLine}); DELETE FROM leased_line WHERE id IN (${apart}, ${inLine})`);
 });
 
 test('logout invalidates the session cookie', async () => {

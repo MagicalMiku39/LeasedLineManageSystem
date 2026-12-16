@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { createWarningMailRouter } from './warning-mail.js';
+import { ensureWarningMarks, markJoin, markUpsertSql } from './warning-marks.js';
 
 function calendarDay(value) {
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:[ T].*)?$/.exec(String(value || ''));
@@ -26,11 +27,7 @@ export function warningLevel(days) {
 
 export function createWarningsRouter({ db, leasedLineSource, currentUser, fillLinks }) {
   const router = Router();
-  db.exec(`CREATE TABLE IF NOT EXISTS line_warning_mark (
-    line_id INTEGER PRIMARY KEY REFERENCES leased_line(id) ON DELETE CASCADE,
-    mark TEXT NOT NULL CHECK(mark IN ('remind', 'ignore')),
-    updated_by TEXT, updated_at TEXT NOT NULL
-  )`);
+  ensureWarningMarks(db);
   router.use(createWarningMailRouter({ db, leasedLineSource, currentUser, stoppedDays, warningLevel, fillLinks }));
   router.get('/', (req, res) => {
     const asOf = String(req.query.asOf ?? new Intl.DateTimeFormat('sv-SE', {
@@ -40,7 +37,7 @@ export function createWarningsRouter({ db, leasedLineSource, currentUser, fillLi
     const candidates = db.prepare(`SELECT l.id, l.group_code, l.group_name, l.group_product_code,
       l.product_name, l.group_product_account_id, l.manager_name,
       l.status_time, l.total_arrears, COALESCE(m.mark, 'unmarked') AS mark
-      FROM ${leasedLineSource(req.query)} l LEFT JOIN line_warning_mark m ON m.line_id = l.id
+      FROM ${leasedLineSource(req.query)} l ${markJoin()}
       WHERE l.product_status_name = '停机' AND l.total_arrears > 0`).all();
     let invalidDates = 0;
     const rows = candidates.flatMap((row) => {
@@ -56,9 +53,7 @@ export function createWarningsRouter({ db, leasedLineSource, currentUser, fillLi
     if (!Number.isSafeInteger(id) || id <= 0 || !['unmarked', 'remind', 'ignore'].includes(mark)) return res.status(400).json({ error: '标注参数不正确' });
     if (!db.prepare('SELECT id FROM leased_line WHERE id = ?').get(id)) return res.status(404).json({ error: '专线不存在' });
     if (mark === 'unmarked') db.prepare('DELETE FROM line_warning_mark WHERE line_id = ?').run(id);
-    else db.prepare(`INSERT INTO line_warning_mark(line_id, mark, updated_by, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(line_id) DO UPDATE SET mark=excluded.mark, updated_by=excluded.updated_by, updated_at=excluded.updated_at`)
-      .run(id, mark, currentUser(req)?.username || '', new Date().toISOString());
+    else db.prepare(markUpsertSql).run(mark, currentUser(req)?.username || '', new Date().toISOString(), id);
     res.json({ id, mark });
   });
   return router;

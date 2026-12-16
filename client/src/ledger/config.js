@@ -98,7 +98,6 @@ export const batchFields = [
   { key: 'contract_no', label: '合同编号', type: 'text' },
   { key: 'contract_start_date', label: '合同期开始', type: 'date' },
   { key: 'contract_end_date', label: '合同期结束', type: 'date' },
-  { key: 'ledger_status', label: '台账状态', type: 'text' },
   { key: 'operation_owner', label: '运维负责人', type: 'text' },
   { key: 'business_owner', label: '商务负责人', type: 'text' },
   { key: 'project_name', label: '项目归属', type: 'text' },

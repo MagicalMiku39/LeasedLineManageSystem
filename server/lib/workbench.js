@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { markJoin } from './warning-marks.js';
 import { importChangeSummary } from './ledger-changes.js';
 import { stoppedDays, warningLevel } from './warnings.js';
 
@@ -21,7 +22,7 @@ export function createWorkbenchRouter({ db, leasedLineSource, kpi, strategic, re
     const byLevel = { cancel: 0, red: 0, yellow: 0, green: 0 };
     const rows = db.prepare(
       `SELECT l.status_time FROM ${leasedLineSource(query)} l
-       LEFT JOIN line_warning_mark m ON m.line_id = l.id
+       ${markJoin()}
        WHERE l.product_status_name = '停机' AND l.total_arrears > 0 AND m.line_id IS NULL`
     ).all();
     for (const row of rows) {

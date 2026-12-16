@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckSquare, Columns3, Search, SlidersHorizontal } from 'lucide-react';
 import { InlineError } from '../components/Feedback.jsx';
 import MultiSelectFilter from '../components/MultiSelectFilter.jsx';
@@ -8,6 +8,44 @@ import { money } from '../utils.js';
 import { advancedFilterKeys, ledgerPageSize, statCards } from './config.js';
 import LedgerTable from './LedgerTable.jsx';
 import { countActiveFilters } from './query.js';
+
+// The search box: what is typed shows at once, and the ledger is searched once typing pauses,
+// not on every key. Enter searches straight away; a filter cleared elsewhere empties the box.
+const searchPauseMs = 300;
+function KeywordSearch({ value, onChange }) {
+  const [typed, setTyped] = useState(value);
+  const committed = useRef(value);
+  const latestOnChange = useRef(onChange);
+  latestOnChange.current = onChange;
+  const commit = (text) => {
+    if (text === committed.current) return;
+    committed.current = text;
+    latestOnChange.current(text);
+  };
+  useEffect(() => {
+    if (value !== committed.current) {
+      committed.current = value;
+      setTyped(value);
+    }
+  }, [value]);
+  useEffect(() => {
+    if (typed === committed.current) return undefined;
+    const timer = setTimeout(() => commit(typed), searchPauseMs);
+    return () => clearTimeout(timer);
+  }, [typed]);
+  return (
+    <label className="search-box">
+      <Search size={16} aria-hidden="true" />
+      <input
+        aria-label="搜索台账"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter') commit(typed); }}
+        placeholder="搜索集团编码、集团产品编码、客户、产品、经理、地址"
+      />
+    </label>
+  );
+}
 
 function hasAnyFilter(filters) {
   return Object.values(filters).some((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value)));
@@ -177,15 +215,7 @@ export default function LedgerView({
       />
 
       <section className="toolbar" aria-label="台账筛选">
-        <label className="search-box">
-          <Search size={16} aria-hidden="true" />
-          <input
-            aria-label="搜索台账"
-            value={filters.keyword}
-            onChange={(event) => onFilterChange('keyword', event.target.value)}
-            placeholder="搜索集团编码、集团产品编码、客户、产品、经理、地址"
-          />
-        </label>
+        <KeywordSearch value={filters.keyword} onChange={(value) => onFilterChange('keyword', value)} />
         <MultiSelectFilter label="归属区分" value={filters.region} options={options.regions || []} onChange={(value) => onFilterChange('region', value)} />
         <MultiSelectFilter label="产品名称" value={filters.product} options={options.products || []} onChange={(value) => onFilterChange('product', value)} />
         <MultiSelectFilter label="产品状态" value={filters.status} options={options.statuses || []} onChange={(value) => onFilterChange('status', value)} />
