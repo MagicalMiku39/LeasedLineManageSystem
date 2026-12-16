@@ -170,7 +170,16 @@ test('authentication setup, login, session lookup and logout are enforced', asyn
   assert.deepEqual([unknownApi.status, await unknownApi.json()], [404, { error: '接口不存在' }]);
   const unknownPage = await request('/adsfas', {}, false);
   assert.deepEqual([unknownPage.status, unknownPage.headers.get('content-security-policy') !== null], [404, true]);
-  assert.match(await unknownPage.text(), /页面不存在/);
+  const notFound = await unknownPage.text();
+  assert.match(notFound, /页面不存在/);
+  // It shows the address asked for at the link's Z end, offers no button or link, and runs no script.
+  assert.match(notFound, /<code>\/adsfas<\/code>/);
+  assert.equal(/<a\s|<button|<script/i.test(notFound), false);
+  // A Chinese address is shown as typed; anything that looks like markup is shown as text, never run.
+  assert.match(await (await request(`/${encodeURIComponent('专线')}`, {}, false)).text(), /<code>\/专线<\/code>/);
+  const hostile = await (await request('/%3Cscript%3Ealert(1)%3C%2Fscript%3E', {}, false)).text();
+  assert.equal(hostile.includes('<script>'), false);
+  assert.match(hostile, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
 });
 
 test('repeated failures lock only the source they came from, then expire', async () => {

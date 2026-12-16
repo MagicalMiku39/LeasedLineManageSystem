@@ -37,7 +37,7 @@ test('the home page and fill links are pages; any other address is a 404', async
       const [status, body, type] = await visit(path);
       assert.equal(status, 404, path);
       assert.match(type, /text\/html/, path);
-      assert.equal(body, notFoundPage, path);
+      assert.equal(body, notFoundPage(path), path);
     }
     assert.equal((await visit('/adsfas', { method: 'POST' }))[0], 404);
 
