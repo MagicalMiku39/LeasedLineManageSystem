@@ -163,6 +163,14 @@ test('authentication setup, login, session lookup and logout are enforced', asyn
   assert.deepEqual((await status.json()).user, { username: 'admin' });
   const unauthenticated = await request('/api/health', {}, false);
   assert.equal(unauthenticated.status, 401);
+
+  // An address that is nothing: a 404, never the home page. An unknown API still asks for a login first.
+  assert.equal((await request('/api/no-such-thing', {}, false)).status, 401);
+  const unknownApi = await request('/api/no-such-thing');
+  assert.deepEqual([unknownApi.status, await unknownApi.json()], [404, { error: '接口不存在' }]);
+  const unknownPage = await request('/adsfas', {}, false);
+  assert.deepEqual([unknownPage.status, unknownPage.headers.get('content-security-policy') !== null], [404, true]);
+  assert.match(await unknownPage.text(), /页面不存在/);
 });
 
 test('repeated failures lock only the source they came from, then expire', async () => {

@@ -2,7 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import http from 'node:http';
 import https from 'node:https';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,7 @@ import { clientCertPaths, createClientCertListener, requestSource } from './lib/
 import { readClientCertSettings } from './lib/client-cert-admin.js';
 import { createClientCertRouter } from './lib/client-cert-router.js';
 import { logSecurityEvent, securityLogHandler, securitySummaryHandler } from './lib/security-log.js';
+import { createPageRoutes } from './lib/pages.js';
 import {
   authStatus,
   changePassword,
@@ -1199,13 +1200,8 @@ app.use('/api/groups', createGroupsRouter({
 }));
 app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, repairName: repairMojibake }));
 
-if (existsSync(distDir)) {
-  app.use(compressAssets(distDir));
-  app.use(express.static(distDir));
-  app.get(/^(?!\/api).*/, (_req, res) => {
-    res.sendFile(join(distDir, 'index.html'));
-  });
-}
+// The built pages; any other address, page or API, answers 404 instead of falling back to the home page.
+app.use(createPageRoutes({ distDir, compress: compressAssets(distDir) }));
 
 // An error no route expected still answers in JSON, so the page can say what went wrong
 // instead of a bare status code; the full trace goes to the service log.
