@@ -40,3 +40,50 @@
   .fill-fields { grid-template-columns: minmax(0, 1fr); }
   .fill-actions .primary { width: 100%; }
 }
+
+/* ---------- 链接打不开：与系统 404 页同一套画法 ---------- */
+.link-down { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; background: var(--page); color: var(--ink); }
+.link-down header, .link-down footer { padding: 24px 28px; font-size: 13px; color: var(--muted); }
+.link-down header { color: var(--ink); font-weight: 600; }
+.link-down footer { font-variant-numeric: tabular-nums; }
+.link-down-body { align-self: center; justify-self: center; width: min(560px, 100% - 32px); padding: 24px 0 48px; }
+.link-down-code { margin-bottom: 40px; font-size: clamp(88px, 24vw, 152px); font-weight: 600; line-height: .9; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+.link-down-code span { color: #aeaeb2; }
+.link-down-line { margin: 0; }
+.link-down-line svg { display: block; width: 100%; height: auto; overflow: visible; }
+.link-down-line .live { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.link-down-line .pulse { fill: var(--accent); animation: link-travel 3.2s cubic-bezier(.45, 0, .7, 1) infinite; }
+.link-down-line .pulse.slow { animation-duration: 4.8s; }
+.link-down-line .cut { stroke: var(--red); stroke-width: 2; stroke-linecap: round; }
+.link-down-line .dead { stroke: #aeaeb2; stroke-width: 1.5; stroke-dasharray: 4 6; stroke-linecap: round; }
+.link-down-line .spent { stroke: #c7c7cc; stroke-width: 2; stroke-linecap: round; }
+.link-down-line .hold { stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+.link-down-line .wait { fill: #aeaeb2; }
+.link-down-line .a-end { fill: var(--ink); }
+.link-down-line .z-end { fill: var(--page); stroke: #aeaeb2; stroke-width: 1.5; }
+.link-down-line.expired .a-end, .link-down-line.revoked .a-end { fill: #8e8e93; }
+.link-down-line figcaption { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; margin-top: 12px; font-size: 12px; line-height: 18px; color: var(--muted); }
+.link-down-line figcaption > div:last-child { grid-column: 3; text-align: right; }
+.link-down-line figcaption b { display: block; color: var(--ink); font-size: 13px; font-weight: 600; }
+.link-down-mark { grid-column: 2; align-self: start; margin-top: -6px; color: var(--muted); font-size: 12px; }
+.link-down h1 { margin: 48px 0 0; font-size: 22px; font-weight: 600; line-height: 30px; letter-spacing: -.01em; }
+.link-down p { margin: 8px 0 0; font-size: 15px; line-height: 24px; color: var(--muted); }
+@keyframes link-travel {
+  0% { transform: translateX(0); opacity: 0; }
+  8% { opacity: 1; }
+  82% { transform: translateX(196px); opacity: 1; }
+  92%, 100% { transform: translateX(200px); opacity: 0; }
+}
+.link-down-line.waiting .pulse { animation-name: link-travel-short; }
+@keyframes link-travel-short {
+  0% { transform: translateX(0); opacity: 0; }
+  8% { opacity: 1; }
+  82% { transform: translateX(176px); opacity: 1; }
+  92%, 100% { transform: translateX(180px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .link-down-line .pulse { animation: none; opacity: 0; } }
+@media (max-width: 480px) {
+  .link-down header, .link-down footer { padding: 16px; }
+  .link-down-code { margin-bottom: 32px; }
+  .link-down h1 { margin-top: 36px; font-size: 20px; }
+}

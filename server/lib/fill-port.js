@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import express, { Router } from 'express';
 import { compressAssets, compressJson } from './compress.js';
+import { notFoundPage } from './pages.js';
 import { createConnectionGuard, defaultConnectionLimits, requestSource } from './client-cert.js';
 
 const defaults = { enabled: false, port: 9443, publicUrl: '' };
@@ -77,7 +78,8 @@ export function createFillPort({ db, distDir, limits = defaultConnectionLimits, 
         res.sendFile(join(distDir, 'index.html'));
       });
     }
-    app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
+    // The same 404 page as the system: no button, the address shown at the empty Z end.
+    app.use((req, res) => { res.setHeader('Cache-Control', 'no-store'); res.status(404).type('html').send(notFoundPage(req.path)); });
     // An error says nothing about the system behind it.
     app.use((error, req, res, _next) => {
       console.error(`Fill port ${req.method} ${req.path.replace(/\/fill\/[^/]+/, '/fill/…')} failed:`, error.message);

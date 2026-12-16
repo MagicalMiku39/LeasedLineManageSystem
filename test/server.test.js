@@ -2033,6 +2033,12 @@ test('the fill port serves fill links and nothing else, and mailed links use its
   }
   assert.equal((await outside('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
   assert.equal((await outside('/api/ledger', { headers: { Cookie: sessionCookie } })).status, 404, 'a real session opens nothing here either');
+  // The 404 here is the system's designed page, naming the address, with no link back into the system.
+  const missing = await outside('/no-such-page');
+  const missingBody = await missing.text();
+  assert.match(missing.headers.get('content-type'), /text\/html/);
+  assert.match(missingBody, /<code>\/no-such-page<\/code>/);
+  assert.equal(/<a\s|<script/i.test(missingBody), false);
   const unknown = await outside('/api/fill/not-a-real-token');
   assert.deepEqual([unknown.status, unknown.headers.get('referrer-policy'), unknown.headers.get('x-powered-by')], [404, 'no-referrer', null]);
 

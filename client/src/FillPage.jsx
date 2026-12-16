@@ -341,6 +341,72 @@ function ReportForm({ report, token, manager }) {
 }
 
 /**
+ * Why a fill link did not open, drawn like the system's 404 page: a line from A端 (the link) to
+ * Z端 (the person's fill page), stopped where and how the cause says. No button and no link.
+ */
+function causeOf(status, message) {
+  if (status === 404) return { kind: 'broken', code: '404', title: '链接无效', text: '这个填报链接不完整或已失效，请向发给你链接的人确认，或请他重新发送。' };
+  if (status === 410 && /作废/.test(message)) return { kind: 'revoked', code: '410', title: '链接已作废', text: '这个填报链接已被作废，请联系发给你链接的人。', mark: '作废' };
+  if (status === 410) return { kind: 'expired', code: '410', title: '链接已过期', text: '这个填报链接已过有效期，请联系发给你链接的人重新生成。', mark: '已过期' };
+  if (status === 429) return { kind: 'waiting', code: '429', title: '尝试次数过多', text: '这台设备短时间内打开了太多无效链接，请过一会儿再打开。' };
+  if (!status) return { kind: 'offline', code: null, title: '暂时连不上系统', text: '请检查网络是否正常，稍后刷新这个页面。' };
+  return { kind: 'broken', code: String(status), title: '无法打开填报页', text: message || '请稍后再试，或联系发给你链接的人。' };
+}
+
+function LinkDown({ status, message }) {
+  const cause = causeOf(status, message);
+  const code = cause.code ? [...cause.code] : null;
+  return (
+    <main className="link-down" role="alert">
+      <header>专线台账管理系统 · 专线填报</header>
+      <div className="link-down-body">
+        {code && <div className="link-down-code" aria-hidden="true">{code[0]}<span>{code[1]}</span>{code[2]}</div>}
+        <figure className={`link-down-line ${cause.kind}`} aria-hidden="true">
+          <svg viewBox="0 0 480 24" role="presentation">
+            {cause.kind === 'broken' && <>
+              <line className="live" x1="12" y1="12" x2="226" y2="12" />
+              <circle className="pulse" cx="16" cy="12" r="3" />
+              <line className="cut" x1="232" y1="20" x2="240" y2="4" />
+              <line className="cut" x1="242" y1="20" x2="250" y2="4" />
+              <line className="dead" x1="256" y1="12" x2="460" y2="12" />
+            </>}
+            {(cause.kind === 'expired' || cause.kind === 'revoked') && <>
+              <line className="spent" x1="12" y1="12" x2="214" y2="12" />
+              <line className="spent" x1="266" y1="12" x2="462" y2="12" />
+              {cause.kind === 'expired'
+                ? <><line className="hold" x1="234" y1="5" x2="234" y2="19" /><line className="hold" x1="246" y1="5" x2="246" y2="19" /></>
+                : <><line className="hold" x1="233" y1="5" x2="247" y2="19" /><line className="hold" x1="247" y1="5" x2="233" y2="19" /></>}
+            </>}
+            {cause.kind === 'waiting' && <>
+              <line className="live" x1="12" y1="12" x2="200" y2="12" />
+              <circle className="pulse slow" cx="16" cy="12" r="3" />
+              <circle className="wait" cx="222" cy="12" r="2" />
+              <circle className="wait" cx="240" cy="12" r="2" />
+              <circle className="wait" cx="258" cy="12" r="2" />
+              <line className="dead" x1="280" y1="12" x2="460" y2="12" />
+            </>}
+            {cause.kind === 'offline' && <>
+              <line className="live" x1="12" y1="12" x2="44" y2="12" />
+              <line className="dead" x1="60" y1="12" x2="460" y2="12" />
+            </>}
+            <circle className="a-end" cx="12" cy="12" r="6" />
+            <circle className="z-end" cx="468" cy="12" r="5.25" />
+          </svg>
+          <figcaption>
+            <div><b>A 端</b>填报链接</div>
+            {cause.mark && <div className="link-down-mark">{cause.mark}</div>}
+            <div><b>Z 端</b>你的填报页</div>
+          </figcaption>
+        </figure>
+        <h1>{cause.title}</h1>
+        <p>{cause.text}</p>
+      </div>
+      <footer>{cause.code ? `HTTP ${cause.code}` : '网络未连接'}</footer>
+    </main>
+  );
+}
+
+/**
  * The page behind a fill link. No login: the token in the address is the whole key, and the
  * server shows and accepts only what that link covers.
  */
@@ -353,7 +419,7 @@ export default function FillPage({ token }) {
     document.title = '专线填报';
     requestJson(`/fill/${token}`)
       .then((data) => { setState({ loading: false, data, error: '' }); setTab(data.scopes[0]); })
-      .catch((failure) => setState({ loading: false, data: null, error: failure.message }));
+      .catch((failure) => setState({ loading: false, data: null, error: failure.message, status: failure.status ?? 0 }));
   }, [token]);
 
   const data = state.data;
@@ -364,14 +430,7 @@ export default function FillPage({ token }) {
 
   if (state.loading) return <main className="fill-page"><p className="fill-state">正在打开…</p></main>;
   if (!data) {
-    return (
-      <main className="fill-page">
-        <div className="fill-state" role="alert">
-          <h1>无法打开填报页</h1>
-          <p>{state.error}</p>
-        </div>
-      </main>
-    );
+    return <LinkDown status={state.status} message={state.error} />;
   }
 
   const replaceLine = (line) => setState((current) => ({ ...current, data: { ...current.data, lines: current.data.lines.map((item) => (item.id === line.id ? line : item)) } }));
