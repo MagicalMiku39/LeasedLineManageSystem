@@ -2,7 +2,7 @@ import { Router } from 'express';
 import XLSX from './xlsx.js';
 import { agentMail } from './agent-mail.js';
 import { lineTypes, mailText, parseExtensionMail } from './extension-parse.js';
-import { extensionNetCents, reportMonths, reportedExtensionPairs } from './extension-revenue.js';
+import { extensionNetCents } from './extension-revenue.js';
 import { ensureGroupDirectory } from './groups.js';
 
 // The calendar month (Beijing time) of a moment, as YYYY-MM.
@@ -90,7 +90,7 @@ export function createExtensionRouter({ db, currentUser, mail = agentMail }) {
   );
   `);
 
-  // 出账月份 and 专线类型 decide where the project's revenue counts in 集团收入. Rows from before
+  // 出账月份 and 专线类型 say when and under which line product a project is billed. Rows from before
   // they existed take the month of their mail (or of entry) and the type their tiers name.
   const existingColumns = new Set(db.prepare("SELECT name FROM pragma_table_info('line_extension')").all().map((row) => row.name));
   if (!existingColumns.has('billing_month')) db.exec('ALTER TABLE line_extension ADD COLUMN billing_month TEXT');
@@ -234,20 +234,12 @@ export function createExtensionRouter({ db, currentUser, mail = agentMail }) {
     return { values };
   }
 
-  // Where a project's revenue stands in 集团收入, for each row of the list.
-  function revenueStates(rows) {
-    const months = [...new Set(rows.map((row) => row.billing_month).filter(Boolean))];
-    const imported = reportMonths(db);
-    const reported = reportedExtensionPairs(db, months.filter((month) => imported.has(month)));
-    return (row) => {
-      if (!row.billing_month || row.billing_amount === null || !row.group_code) {
-        return { state: 'incomplete', text: `缺少${[!row.group_code && '集团编码', row.billing_amount === null && '出账金额', !row.billing_month && '出账月份'].filter(Boolean).join('、')}，不计入收入`, revenue: null };
-      }
-      const revenue = extensionNetCents(row.billing_amount) / 100;
-      if (!imported.has(row.billing_month)) return { state: 'waiting', text: `${row.billing_month} 收入报表未导入，导入后计入`, revenue };
-      if (reported.has(`${row.billing_month}|${row.group_code}`)) return { state: 'in-report', text: '该月报表已有延伸服务收入，以报表为准，不重复计入', revenue };
-      return { state: 'counted', text: `已计入 ${row.billing_month} ${row.line_type || ''}收入`, revenue };
-    };
+  // A project's revenue, as this ledger keeps it: its 出账金额 less 6% tax. It is filled in by hand,
+  // so it counts in no 集团收入 figure; this ledger is its record.
+  function revenueStates() {
+    return (row) => (row.billing_amount === null
+      ? { state: 'incomplete', text: '缺少出账金额', revenue: null }
+      : { state: 'recorded', text: '出账金额除税 6%，不计入集团收入', revenue: extensionNetCents(row.billing_amount) / 100 });
   }
 
   const columnsOf = (values) => Object.keys(values);
@@ -580,7 +572,7 @@ export function createExtensionRouter({ db, currentUser, mail = agentMail }) {
     const sheet = XLSX.utils.json_to_sheet(rows.map((row) => ({
       集团编码: row.group_code || '', 集团名称: row.group_name || '', 客户经理: row.manager_name || '',
       专线类型: row.line_type || '', 出账月份: row.billing_month || '',
-      合同金额: row.contract_amount, 出账金额: row.billing_amount, '收入（除税 6%）': row.revenue.revenue, 收入计入情况: row.revenue.text,
+      合同金额: row.contract_amount, 出账金额: row.billing_amount, '收入（除税 6%）': row.revenue.revenue, 收入说明: row.revenue.text,
       售前确认书金额: row.presale_amount,
       折扣: row.discount === null ? '' : `${row.discount}%`, 移动侧利润: row.profit_rate === null ? '' : `${row.profit_rate}%`,
       交付商: row.deliverer || '',

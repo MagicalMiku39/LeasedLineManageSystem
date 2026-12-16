@@ -49,8 +49,8 @@ export const arpuNote = (row) => (row.arpu == null ? (row.monthEndLineCount > 0 
 
 function Metrics({ data }) {
   return <section className="rev-metrics rev-metrics-five" aria-label="收入概览">
-    <Metric label="集团信息化收入" value={format(data.totalRevenue)} note={`报表 ${format(data.reportRevenue ?? data.totalRevenue)} · 补录 ${format(data.supplementRevenue ?? 0)}${data.extensionRevenue ? ` · 延伸服务 ${format(data.extensionRevenue)}` : ''}`} />
-    <Metric label="专线收入" value={format(data.lineRevenue)} note={data.extensionRevenue ? `报表专线分类 + 延伸服务 ${format(data.extensionRevenue)}` : '报表专线分类'} />
+    <Metric label="集团信息化收入" value={format(data.totalRevenue)} note={`报表 ${format(data.reportRevenue ?? data.totalRevenue)} · 补录 ${format(data.supplementRevenue ?? 0)}`} />
+    <Metric label="专线收入" value={format(data.lineRevenue)} note="报表专线分类" />
     <Metric label="专线 ARPU" value={format(data.arpu)} note={data.monthEndLineCount > 0 ? `专线收入 ÷ 月底在用专线 ${data.monthEndLineCount} 条` : '月底没有在用专线，无法计算'} />
     <Metric label="专线收入占比" value={percent(data.lineShare ?? (data.totalRevenue > 0 ? data.lineRevenue / data.totalRevenue : null))} note="集团全部产品收入为分母" />
     <Metric label="较上月变化" value={signed(data.change)} className={tone(data.change)} note={data.previousRevenue == null ? '上月无可比较记录' : `上月 ${format(data.previousRevenue)} · ${data.previousRevenue <= 0 ? '非正基期' : percent(data.changeRate)}`} />
@@ -188,18 +188,18 @@ function GroupDetail({ data, month, onOpenLine, onRefresh, onOpenGroup }) {
   const reconciled = data.reconciliation;
   return <>
     <div className="rev-group-heading"><div><span className="rev-eyebrow">{onOpenGroup ? <button type="button" className="group-link" title="查看集团档案" onClick={() => onOpenGroup(data.group.groupCode)}>{data.group.groupCode} · 集团档案</button> : data.group.groupCode}</span><h2>{data.group.groupName}</h2><p>{data.group.managerName || '本月无报表归属'} · {month}</p></div><span className="rev-label">当前在用台账 {data.group.currentLineCount} 条</span></div>
-    {!data.group.hasReport && <Notice>{data.group.extensionRevenue ? '该集团在本月没有报表记录，本月收入只有专线延伸台账的延伸服务。' : '该集团在本月没有报表记录，收入不按零计算。'}</Notice>}
+    {!data.group.hasReport && <Notice>该集团在本月没有报表记录，收入不按零计算。</Notice>}
     {data.group.managerChanged && <Notice>客户经理归属已从 {data.group.previousManagerName || '未填写'} 变更为 {data.group.managerName}。</Notice>}
     <Metrics data={data.group} /><Trend rows={data.trend} />
     <section className="rev-section"><div className="rev-section-heading"><h3>产品收入</h3></div>
       <DataTable rows={data.products} rowKey={(row) => JSON.stringify([row.productId, row.productName, row.category])} initialSort="revenue" columns={[
         { key: 'productName', label: '产品名称', render: (row) => <div className="rev-cell-stack"><strong>{row.productName || '未填写'}</strong><small>{row.productId}</small></div> }, { key: 'category', label: '收入分类' },
-        { key: 'revenue', label: '本月收入', numeric: true, render: (row) => row.extensionRevenue ? <div className="rev-cell-stack"><span>{format(row.revenue)}</span><small>含延伸服务 {format(row.extensionRevenue)}</small></div> : format(row.revenue) }, { key: 'previousRevenue', label: '上月收入', numeric: true, render: (row) => format(row.previousRevenue) },
+        { key: 'revenue', label: '本月收入', numeric: true, render: (row) => format(row.revenue) }, { key: 'previousRevenue', label: '上月收入', numeric: true, render: (row) => format(row.previousRevenue) },
         { key: 'change', label: '变化金额', numeric: true, render: (row) => <span className={tone(row.change)}>{signed(row.change)}</span> }, { key: 'changeRate', label: '环比', numeric: true, render: (row) => percent(row.changeRate) }
       ]} />
     </section>
     <section className="rev-section"><div className="rev-section-heading"><h3>收入核对</h3><span className="rev-label rev-warning">核对条件不足</span></div>
-      <div className="rev-reconcile-grid"><Metric label="专线收入" value={format(reconciled.reportLineRevenue)} /><Metric label="台账预计含税出账" value={format(reconciled.grossEstimate)} /><Metric label="台账预计信息化收入" value={format(reconciled.netEstimate)} /><Metric label="已核验服务税后收入" value={format(reconciled.serviceNet)} note={reconciled.extensionNet ? `另有延伸台账 ${format(reconciled.extensionNet)}` : undefined} /><Metric label="参考差额" value={format(reconciled.referenceDifference)} note="当前台账推算 · 非准确对账" /></div>
+      <div className="rev-reconcile-grid"><Metric label="专线收入" value={format(reconciled.reportLineRevenue)} /><Metric label="台账预计含税出账" value={format(reconciled.grossEstimate)} /><Metric label="台账预计信息化收入" value={format(reconciled.netEstimate)} /><Metric label="已核验服务税后收入" value={format(reconciled.serviceNet)} note={reconciled.extensionNet ? `延伸台账另记 ${format(reconciled.extensionNet)}，不计入` : undefined} /><Metric label="参考差额" value={format(reconciled.referenceDifference)} note="当前台账推算 · 非准确对账" /></div>
       <ul className="rev-notes">{reconciled.messages.map((message, index) => <li key={index}>{message}</li>)}</ul>
     </section>
     <section className="rev-section"><div className="rev-section-heading"><h3>专线延伸服务 <span>{data.services.length + (data.extensions?.length ?? 0)}</span></h3><button onClick={() => setEditing({})} disabled={!data.group.hasReport}><Plus size={16} />登记服务</button></div>
@@ -207,7 +207,7 @@ function GroupDetail({ data, month, onOpenLine, onRefresh, onOpenGroup }) {
         <DataTable rows={data.extensions} rowKey="id" columns={[
           { key: 'lineType', label: '专线类型', render: (row) => row.lineType || '未选择' }, { key: 'grossAmount', label: '出账金额（含税）', numeric: true, render: (row) => format(row.grossAmount) },
           { key: 'revenue', label: '信息化收入 · 6%', numeric: true, render: (row) => format(row.revenue) },
-          { key: 'inReport', label: '计入情况', render: (row) => row.inReport ? '报表已有延伸服务收入，以报表为准' : '已计入专线收入' }
+          { key: 'inReport', label: '计入情况', render: (row) => row.inReport ? '报表已有延伸服务收入' : '不计入集团收入，以延伸台账为准' }
         ]} />
       </>}
       {error && <Notice error>{error}</Notice>}
@@ -298,9 +298,9 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
       setError('');
       try {
         const XLSX = await import('xlsx');
-        const incomeFields = [['totalRevenue', '集团信息化收入'], ['lineRevenue', '专线收入（含延伸服务）'], ['extensionRevenue', '其中延伸服务'], ['lineShare', '专线占比'], ['monthEndLineCount', '月底在用专线数'], ['arpu', '专线ARPU'], ['previousRevenue', '上月收入'], ['change', '变化金额'], ['changeRate', '环比']];
+        const incomeFields = [['totalRevenue', '集团信息化收入'], ['lineRevenue', '专线收入'], ['lineShare', '专线占比'], ['monthEndLineCount', '月底在用专线数'], ['arpu', '专线ARPU'], ['previousRevenue', '上月收入'], ['change', '变化金额'], ['changeRate', '环比']];
         const fields = group
-          ? [['productId', '产品大类ID'], ['productName', '产品名称'], ['category', '收入分类'], ['revenue', '本月收入'], ['extensionRevenue', '其中延伸服务'], ...incomeFields.slice(6)]
+          ? [['productId', '产品大类ID'], ['productName', '产品名称'], ['category', '收入分类'], ['revenue', '本月收入'], ...incomeFields.slice(5)]
           : view === 'history'
             ? [['fileName', '文件名称'], ['months', '收入月份'], ['rowCount', '明细行数'], ['status', '批次状态'], ['activeMonths', '当前有效月份'], ['createdBy', '操作人'], ['createdAt', '导入时间']]
             : view === 'groups'
@@ -311,7 +311,7 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
         const sheet = XLSX.utils.json_to_sheet(rows);
         fields.forEach(([key], column) => {
           const format = ['lineShare', 'changeRate'].includes(key) ? '0.00%'
-            : ['totalRevenue', 'lineRevenue', 'extensionRevenue', 'arpu', 'supplementRevenue', 'previousRevenue', 'revenue', 'change'].includes(key) ? '#,##0.00' : null;
+            : ['totalRevenue', 'lineRevenue', 'arpu', 'supplementRevenue', 'previousRevenue', 'revenue', 'change'].includes(key) ? '#,##0.00' : null;
           if (!format) return;
           rows.forEach((_, index) => {
             const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: column })];

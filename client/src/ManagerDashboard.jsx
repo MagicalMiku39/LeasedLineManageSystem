@@ -231,7 +231,7 @@ export default function ManagerDashboard({
             <thead>
               <tr>
                 <th>客户经理</th>
-                <th className="num" title="当月专线收入（含专线延伸服务）÷ 当月月底在用专线数，按收入报表中的客户经理归属">专线 ARPU</th>
+                <th className="num" title="当月专线收入（报表专线分类）÷ 当月月底在用专线数，按收入报表中的客户经理归属">专线 ARPU</th>
                 {periods.map((period) => (
                   <React.Fragment key={period.key}>
                     <th className="num">{period.label}净增</th>

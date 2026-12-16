@@ -468,7 +468,7 @@ export default function ExtensionLedger({ ref, refreshToken, tabs }) {
                 <td className="num">{yuan(row.presale_amount)}</td>
                 <td className="operations-stack-cell ext-wrap">
                   {row.billing_month || '—'}{row.line_type ? ` · ${row.line_type}` : ''}
-                  <small className={row.revenue?.state === 'counted' ? undefined : 'ext-missing'}>
+                  <small className={row.revenue?.state === 'incomplete' ? 'ext-missing' : undefined}>
                     {row.revenue?.revenue == null ? '' : `收入 ${money(row.revenue.revenue)} · `}{row.revenue?.text}
                   </small>
                 </td>

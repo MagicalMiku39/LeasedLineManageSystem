@@ -2381,7 +2381,7 @@ test('the group pages and the manager page show ARPU from the revenue report', a
   db.exec("DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_product_code LIKE 'ARL%'");
 });
 
-test('专线延伸服务 from 专线延伸台账 counts as 专线收入 of its month, under its line product, 6% off, never twice', async () => {
+test('专线延伸服务 from 专线延伸台账 is filled in by hand: it counts in no 集团收入 figure, and a group\'s detail lists it for reference', async () => {
   const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
     VALUES (?, ?, ?, '数据专线', '正常在用', '正常在用', '延伸经理', '2025-01-01', ?)`);
   insert.run('EX001', '延伸集团一', 'EXL1', nowIso());
@@ -2412,39 +2412,41 @@ test('专线延伸服务 from 专线延伸台账 counts as 专线收入 of its m
   await add({ group_code: 'EX001', group_name: '延伸集团一', billing_amount: 2120, billing_month: '2031-05', line_type: '数据专线' });
   await add({ group_code: 'EX001', group_name: '延伸集团一', billing_month: '2031-03', line_type: '数据专线' });
 
-  // The 延伸台账 says where each project's revenue stands.
+  // The 延伸台账 keeps each project's revenue itself: its 出账金额 less 6%.
   const states = (await (await request('/api/extensions')).json()).rows.map((item) => [item.group_code, item.billing_month, item.billing_amount, item.revenue.state, item.revenue.revenue]);
   assert.deepEqual(states.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), [
-    ['EX001', '2031-03', 1060, 'counted', 1000],
-    ['EX001', '2031-03', 106, 'counted', 100],
+    ['EX001', '2031-03', 1060, 'recorded', 1000],
+    ['EX001', '2031-03', 106, 'recorded', 100],
     ['EX001', '2031-03', null, 'incomplete', null],
-    ['EX001', '2031-05', 2120, 'waiting', 2000],
-    ['EX002', '2031-03', 530, 'in-report', 500],
-    ['EX003', '2031-03', 212, 'counted', 200]
+    ['EX001', '2031-05', 2120, 'recorded', 2000],
+    ['EX002', '2031-03', 530, 'recorded', 500],
+    ['EX003', '2031-03', 212, 'recorded', 200]
   ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
 
-  // 集团收入: line revenue and total carry the extension; the report figure is kept as it was.
+  // 集团收入 is the report (and confirmed 补录) only: 专线收入 is the report's 专线 category.
   const summary = await (await request('/api/revenue/summary?month=2031-03&kpiMode=0')).json();
   const groups = Object.fromEntries(summary.groups.map((item) => [item.groupCode, item]));
-  assert.deepEqual([groups.EX001.reportRevenue, groups.EX001.extensionRevenue, groups.EX001.lineRevenue, groups.EX001.totalRevenue], [1300, 1100, 2100, 2400]);
-  // ARPU: 2100 of line revenue over the group's 2 lines.
-  assert.deepEqual([groups.EX001.arpu, groups.EX001.monthEndLineCount], [1050, 2]);
-  // The report already had EX002's service: nothing added.
-  assert.deepEqual([groups.EX002.extensionRevenue, groups.EX002.lineRevenue], [0, 500]);
-  // A group with no report rows that month still shows its extension revenue.
-  assert.deepEqual([groups.EX003.hasReport, groups.EX003.lineRevenue, groups.EX003.totalRevenue, groups.EX003.managerName], [false, 200, 200, '延伸经理']);
-  assert.deepEqual([summary.summary.extensionRevenue, summary.summary.lineRevenue, summary.summary.reportRevenue], [1300, 2800, 1800]);
-  // …and is counted under that manager, not as a second, nameless one.
-  assert.deepEqual(summary.managers.map((item) => [item.id, item.name, item.lineRevenue, item.extensionRevenue]), [['EM1', '延伸经理', 2800, 1300]]);
+  assert.deepEqual([groups.EX001.reportRevenue, groups.EX001.lineRevenue, groups.EX001.totalRevenue, groups.EX001.extensionRevenue], [1300, 1000, 1300, undefined]);
+  // ARPU: 1000 of line revenue over the group's 2 lines.
+  assert.deepEqual([groups.EX001.arpu, groups.EX001.monthEndLineCount], [500, 2]);
+  assert.equal(groups.EX002.lineRevenue, 500);
+  // A group with no report rows that month is not listed for its 延伸 projects.
+  assert.equal(groups.EX003, undefined);
+  assert.deepEqual([summary.summary.lineRevenue, summary.summary.reportRevenue, summary.summary.totalRevenue, summary.summary.extensionRevenue], [1500, 1800, 1800, undefined]);
+  assert.deepEqual(summary.managers.map((item) => [item.id, item.name, item.lineRevenue, item.totalRevenue]), [['EM1', '延伸经理', 1500, 1800]]);
+  assert.deepEqual(summary.trend.find((item) => item.month === '2031-03').lineRevenue, 1500);
 
-  // The group detail: each line product carries its own extension.
+  // The group detail: products are the report's; the 延伸 projects are listed, counted nowhere.
   const detail = await (await request('/api/revenue/groups/EX001?month=2031-03&kpiMode=0')).json();
-  const products = Object.fromEntries(detail.products.map((item) => [item.productName, [item.revenue, item.extensionRevenue]]));
-  assert.deepEqual(products, { 数据专线: [2000, 1000], 互联网专线: [100, 100], 云服务: [300, null] });
+  const products = Object.fromEntries(detail.products.map((item) => [item.productName, item.revenue]));
+  assert.deepEqual(products, { 数据专线: 1000, 云服务: 300 });
   assert.deepEqual(detail.extensions.map((item) => [item.lineType, item.grossAmount, item.revenue, item.inReport]), [['数据专线', 1060, 1000, false], ['互联网专线', 106, 100, false]]);
   assert.equal(detail.reconciliation.extensionNet, 1100);
+  assert.equal(detail.reconciliation.reportLineRevenue, 1000);
+  assert.equal(detail.reconciliation.messages.some((message) => message.includes('不计入集团收入')), true);
   const other = await (await request('/api/revenue/groups/EX002?month=2031-03&kpiMode=0')).json();
-  assert.equal(other.reconciliation.messages.some((message) => message.includes('以报表为准')), true);
+  assert.deepEqual([other.reconciliation.extensionNet, other.extensions.map((item) => item.inReport)], [0, [true]]);
+  assert.equal((await request('/api/revenue/groups/EX003?month=2031-03&kpiMode=0')).status, 400);
 
   db.exec("DELETE FROM line_extension; DELETE FROM line_extension_log; DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_product_code LIKE 'EXL%'");
 });
@@ -2478,15 +2480,17 @@ test('revenue figures come from plain columns and are reused until the data behi
   assert.deepEqual([(await group()).lineRevenue, (await group()).totalRevenue], [1000, 1300]);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM revenue_source_row WHERE extracted IS NULL").get().n, 0);
 
-  // A new 延伸 project shows at once: the cached figures are dropped when the data changes.
+  // A new 延伸 project shows at once in the group's detail (the cached figures are dropped when the
+  // data changes), and leaves its revenue as it was.
   await request('/api/extensions', { method: 'POST', body: { source: 'manual', group_code: 'CA001', group_name: '缓存集团', billing_amount: 1060, billing_month: '2031-03', line_type: '数据专线' } });
-  assert.deepEqual([(await group()).lineRevenue, (await group()).arpu], [2000, 1000]);
+  assert.equal((await (await request('/api/revenue/groups/CA001?month=2031-03&kpiMode=0')).json()).reconciliation.extensionNet, 1000);
+  assert.deepEqual([(await group()).lineRevenue, (await group()).arpu], [1000, 500]);
   // So does a ledger change (an import moving a line's start after March): one line at month end.
   db.prepare("UPDATE leased_line SET start_time = '2031-05-01', updated_at = ? WHERE group_product_code = 'CAL2'").run('2099-01-02T00:00:00.000Z');
-  assert.deepEqual([(await group()).monthEndLineCount, (await group()).arpu], [1, 2000]);
+  assert.deepEqual([(await group()).monthEndLineCount, (await group()).arpu], [1, 1000]);
   // …and the group list's ARPU, which reuses the same figures.
   const listed = (await (await request('/api/groups?kpiMode=0&search=CA001')).json()).rows.find((item) => item.groupCode === 'CA001');
-  assert.deepEqual([listed.arpu, listed.arpuLineCount], [2000, 1]);
+  assert.deepEqual([listed.arpu, listed.arpuLineCount], [1000, 1]);
 
   // A large JSON answer goes gzipped to a browser that accepts it; a small one goes as it is.
   const raw = (path, encoding) => new Promise((resolve, reject) => {

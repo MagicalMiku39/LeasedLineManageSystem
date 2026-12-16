@@ -1,10 +1,9 @@
 import { netCents, toCents } from './revenue-money.js';
 
 /**
- * 专线延伸服务 revenue, as 集团收入 counts it: a project's 出账金额 (tax included, 6%) is billed in
- * full in its 出账月份 and counts as 专线收入 of that group, under the line product it belongs to
- * (数据专线 or 互联网专线). A month counts only once its revenue report is imported, and a group
- * whose report for that month already has a 延伸服务 row keeps the report's figure instead.
+ * 专线延伸服务 revenue, as the 专线延伸台账 keeps it: a project's 出账金额 (tax included, 6%) is billed
+ * in full in its 出账月份. It is filled in by hand, so it counts in no 集团收入 figure; a group's
+ * revenue detail lists it for reference only.
  */
 export const extensionTaxRate = 6;
 
@@ -47,12 +46,6 @@ export function extensionRevenueRows(db, months) {
       id: row.id, groupCode: row.group_code, groupName: row.group_name, managerName: row.manager_name, month: row.billing_month,
       lineType: row.line_type || null, grossCents: toCents(row.billing_amount, '出账金额'), netCents: extensionNetCents(row.billing_amount)
     }));
-}
-
-/** Months with an active revenue report. */
-export function reportMonths(db) {
-  if (!tableExists(db, 'revenue_batch_month')) return new Set();
-  return new Set(db.prepare('SELECT month FROM revenue_batch_month WHERE active = 1').all().map((row) => row.month));
 }
 
 /** "month|group" for each group whose active report for that month already has a 延伸服务 row. */
