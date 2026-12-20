@@ -11,6 +11,7 @@ import { createBackupRouter, createBackupService } from './lib/backup.js';
 import { editableFields } from './lib/field-map.js';
 import { ipFields } from './lib/ip-address.js';
 import { compressAssets, compressJson } from './lib/compress.js';
+import { createMonthlyReport } from './lib/monthly-report.js';
 import { importExcel } from './lib/import-excel.js';
 import { lastImportAt, listBatchChanges, listLineChanges } from './lib/ledger-changes.js';
 import {
@@ -1270,6 +1271,8 @@ app.use('/api/groups', createGroupsRouter({
   beforeReplace: (req, fileName) => backups.create('group-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
 }));
 app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, repairName: repairMojibake }));
+// 专线经营月报: one month as a Word report and an Excel workbook.
+app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter }));
 
 // The built pages; any other address, page or API, answers 404 instead of falling back to the home page.
 app.use(createPageRoutes({ distDir, compress: compressAssets(distDir) }));

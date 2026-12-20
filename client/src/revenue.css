@@ -157,3 +157,12 @@
 }
 .rev-arpu-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .rev-arpu-cell small { color: #6e6e73; font-size: 11px; white-space: nowrap; }
+
+/* 收入异动 */
+.rev-alert-threshold { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.rev-alert-threshold select { width: auto; height: 32px; padding: 0 28px 0 12px; }
+.rev-alert-kinds { margin: 0 0 12px; }
+.rev-alert-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.rev-alert-tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: #ffedea; color: #831c1e; }
+.rev-alert-tag.noRevenue { background: #fffbeb; color: #92400e; }
+.rev-alert-tag.falling { background: #f0f0f3; color: #3a3a40; }

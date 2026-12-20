@@ -2386,9 +2386,10 @@ test('the group pages and the manager page show ARPU from the revenue report', a
   assert.equal(march.arpuMonth, '2031-03');
   assert.deepEqual([named(march, '收入经理').arpu, named(march, '收入经理').arpu_line_count], [200, 3]);
   assert.deepEqual([named(march, '别的收入经理').arpu, named(march, '别的收入经理').arpu_line_count], [null, null]);
-  // February: the line cancelled in March still counted then.
+  // February: the line cancelled in March still counted then, and AR002's line counts though
+  // February's report leaves AR002 out: 300 over 4 lines.
   const february = await managers('2031-02');
-  assert.deepEqual([named(february, '收入经理').arpu, named(february, '收入经理').arpu_line_count], [100, 3]);
+  assert.deepEqual([named(february, '收入经理').arpu, named(february, '收入经理').arpu_line_count], [75, 4]);
   // A month with no report says so instead of showing numbers.
   const january = await managers('2031-01');
   assert.deepEqual([january.arpuMonth, named(january, '收入经理').arpu], [null, null]);
@@ -2398,7 +2399,7 @@ test('the group pages and the manager page show ARPU from the revenue report', a
 
 test('专线延伸服务 from 专线延伸台账 is filled in by hand: it counts in no 集团收入 figure, and a group\'s detail lists it for reference', async () => {
   const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
-    VALUES (?, ?, ?, '数据专线', '正常在用', '正常在用', '延伸经理', '2025-01-01', ?)`);
+    VALUES (?, ?, ?, '互联网专线', '正常在用', '正常在用', '延伸经理', '2025-01-01', ?)`);
   insert.run('EX001', '延伸集团一', 'EXL1', nowIso());
   insert.run('EX001', '延伸集团一', 'EXL2', nowIso());
   const row = (extra) => ({ 月份: 203103, 集团编码: 'EX001', 集团名称: '延伸集团一', 集团客户经理ID: 'EM1', 集团客户经理: '延伸经理', 产品大类ID: 'SJZX', 产品大类名称: '数据专线',
@@ -2468,7 +2469,7 @@ test('专线延伸服务 from 专线延伸台账 is filled in by hand: it counts
 
 test('revenue figures come from plain columns and are reused until the data behind them changes, and big answers are gzipped', async () => {
   const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
-    VALUES ('CA001', '缓存集团', ?, '数据专线', '正常在用', '正常在用', '缓存经理', '2025-01-01', ?)`);
+    VALUES ('CA001', '缓存集团', ?, '互联网专线', '正常在用', '正常在用', '缓存经理', '2025-01-01', ?)`);
   insert.run('CAL1', nowIso());
   insert.run('CAL2', nowIso());
   const row = (extra) => ({ 月份: 203103, 集团编码: 'CA001', 集团名称: '缓存集团', 集团客户经理ID: 'CM1', 集团客户经理: '缓存经理', 产品大类ID: 'SJZX', 产品大类名称: '数据专线',
@@ -3031,6 +3032,158 @@ test('台账状态 follows the report: not editable, re-synced once with a log e
   assert.deepEqual([mixed.ledger_status, mixed.remark], ['停机', '只改备注']);
 
   db.exec(`DELETE FROM change_log WHERE leased_line_id IN (${apart}, ${inLine}); DELETE FROM leased_line WHERE id IN (${apart}, ${inLine})`);
+});
+
+test('the monthly report gives the month in Word and Excel from the same figures as the pages', async () => {
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, status_time, actual_monthly_fee, total_arrears, updated_at)
+    VALUES (?, ?, ?, '互联网专线', ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const line = (code, status, manager, start, statusTime = null, fee = 1000, arrears = 0) => insert.run('MR001', '月报集团', code, status, status, manager, start, statusTime, fee, arrears, nowIso());
+  line('0MRL1', '正常在用', '月报经理甲', '2031-03-05');
+  line('MRL2', '正常在用', '月报经理甲', '2031-03-20', null, 800);
+  line('MRL3', '正式销户', '月报经理乙', '2030-05-01', '2031-03-10', 600);
+  line('MRL4', '正常在用', '月报经理乙', '2031-02-10');
+  line('MRL5', '停机', '月报经理乙', '2025-01-01', '2026-01-01', 500, 1234.5);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([
+    { 月份: 203103, 集团编码: 'MR001', 集团名称: '月报集团', 集团客户经理ID: 'MR1', 集团客户经理: '月报经理甲', 产品大类ID: 'HLZX', 产品大类名称: '互联网专线', 政企分类产品: '专线', 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: 3000 },
+    { 月份: 203102, 集团编码: 'MR001', 集团名称: '月报集团', 集团客户经理ID: 'MR1', 集团客户经理: '月报经理甲', 产品大类ID: 'HLZX', 产品大类名称: '互联网专线', 政企分类产品: '专线', 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: 4000 }
+  ]), 'BOSS');
+  const form = new FormData();
+  form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), '收入.xlsx');
+  const preview = await (await request('/api/revenue/imports/preview', { method: 'POST', body: form })).json();
+  assert.equal((await request(`/api/revenue/imports/${preview.id}/commit`, { method: 'POST', body: { replace: true } })).status, 200);
+
+  assert.equal((await request('/api/reports/monthly?month=2031-3&format=xlsx', {}, true)).status, 400, 'a month must be 年-月');
+  assert.equal((await request('/api/reports/monthly?month=2031-03', {}, false)).status, 401);
+
+  // Excel: the overview and every list, codes kept as text.
+  const excel = await request('/api/reports/monthly?month=2031-03&format=xlsx&kpiMode=0');
+  assert.equal(excel.status, 200);
+  assert.match(decodeURIComponent(excel.headers.get('content-disposition')), /专线经营月报-2031-03-全部产品\.xlsx/);
+  const workbook = XLSX.read(Buffer.from(await excel.arrayBuffer()));
+  assert.deepEqual(workbook.SheetNames, ['概览', '客户经理', '本月新增', '本月销户', '集团收入', '收入异动', '欠费预警']);
+  const rows = (name) => XLSX.utils.sheet_to_json(workbook.Sheets[name]);
+  const mine = (list) => list.filter((row) => String(row.集团编码 ?? '').startsWith('MR') || String(row.客户经理 ?? '').startsWith('月报'));
+  assert.deepEqual(mine(rows('本月新增')).map((row) => row.集团产品编码).sort(), ['0MRL1', 'MRL2']);
+  assert.deepEqual(mine(rows('本月销户')).map((row) => row.集团产品编码), ['MRL3']);
+  const managers = Object.fromEntries(mine(rows('客户经理')).map((row) => [row.客户经理, [row.本月新增, row.本月销户, row.本月净增, row.年度净增, row.本月月资费净增]]));
+  assert.deepEqual(managers, { 月报经理甲: [2, 0, 2, 2, 1800], 月报经理乙: [0, 1, -1, 0, -600] });
+  // 年度平均专线 ARPU to March: 7000 of 专线收入 over 3 + 4 month-end lines, all under the report's manager.
+  const yearly = Object.fromEntries(mine(rows('客户经理')).map((row) => [row.客户经理, row.年度平均专线ARPU]));
+  assert.deepEqual(yearly, { 月报经理甲: 1000, 月报经理乙: '' });
+  const revenueRow = rows('集团收入').find((row) => row.集团编码 === 'MR001');
+  assert.deepEqual([revenueRow.本月信息化收入, revenueRow.上月收入, revenueRow.较上月, revenueRow.环比], [3000, 4000, -1000, '-25%']);
+  assert.ok(mine(rows('欠费预警')).some((row) => row.集团产品编码 === 'MRL5' && row.预警等级 === '待销户（满 180 天）'));
+
+  // The points are worked out from the figures, and say nothing the data does not hold.
+  const overviewText = XLSX.utils.sheet_to_json(workbook.Sheets['概览'], { header: 1 }).flat().join('\n');
+  assert.match(overviewText, /本月新增 \d+ 条、销户 \d+ 条/);
+  assert.match(overviewText, /收入下降最多的集团是 月报集团（-1,000\.00 元，-25\.0%）/);
+  assert.match(overviewText, /2031 年截至本月平均专线 ARPU [\d,.]+ 元（按 2 个月：.*）；缺少 1 月的收入报表，未计入。/);
+
+  // Word: a real .docx with the same points and tables.
+  const word = await request('/api/reports/monthly?month=2031-03&format=docx&kpiMode=0');
+  assert.equal(word.status, 200);
+  assert.match(word.headers.get('content-type'), /wordprocessingml\.document/);
+  const zipped = XLSX.CFB.read(Buffer.from(await word.arrayBuffer()), { type: 'buffer' });
+  const part = (name) => Buffer.from(zipped.FileIndex[zipped.FullPaths.indexOf(`Root Entry/${name}`)].content).toString('utf8');
+  assert.match(part('[Content_Types].xml'), /wordprocessingml\.document\.main\+xml/);
+  const document = part('word/document.xml');
+  assert.match(document, /专线经营月报 · 2031 年 3 月/);
+  assert.match(document, /收入下降最多的集团是 月报集团/);
+  assert.match(document, /月报经理甲/);
+  assert.equal(document.includes('<script'), false);
+
+  // A month without a revenue report says so instead of showing figures.
+  const without = XLSX.read(Buffer.from(await (await request('/api/reports/monthly?month=2031-01&format=xlsx&kpiMode=0')).arrayBuffer()));
+  assert.equal(without.SheetNames.includes('集团收入'), false);
+  assert.match(XLSX.utils.sheet_to_json(without.Sheets['概览'], { header: 1 }).flat().join('\n'), /2031-01 的集团收入报表尚未导入/);
+
+  db.exec("DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_code = 'MR001'");
+});
+
+test('收入异动 lists groups whose 专线收入 fell by the threshold, fell two months running, or is missing for lines in service', async () => {
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
+    VALUES (?, ?, ?, '互联网专线', '正常在用', '正常在用', ?, ?, ?)`);
+  insert.run('AL3', '异动三', 'ALL3', '异动经理甲', '2030-01-01', nowIso());
+  insert.run('AL4', '只在台账', 'ALL4', '异动经理乙', '2030-01-01', nowIso());
+  insert.run('AL5', '月底才开通', 'ALL5', '异动经理乙', '2031-03-20', nowIso());
+  const row = (month, code, revenue, manager = ['AM1', '异动经理甲']) => ({ 月份: month, 集团编码: code, 集团名称: `集团${code}`, 集团客户经理ID: manager[0], 集团客户经理: manager[1],
+    产品大类ID: 'HLZX', 产品大类名称: '互联网专线', 政企分类产品: '专线', 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: revenue });
+  const series = { AL1: [1000, 900, 500], AL2: [1000, 1000, 800], AL3: [700, 600, null], AL6: [500, 700, 900] };
+  const rows = [];
+  for (const [code, values] of Object.entries(series)) {
+    values.forEach((value, index) => { if (value !== null) rows.push(row(203101 + index, code, value, code === 'AL6' ? ['AM2', '异动经理乙'] : undefined)); });
+  }
+  rows.push(row(203103, 'AL9', 100, ['AM2', '异动经理乙']));
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), 'BOSS');
+  const form = new FormData();
+  form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), '收入.xlsx');
+  const preview = await (await request('/api/revenue/imports/preview', { method: 'POST', body: form })).json();
+  assert.equal((await request(`/api/revenue/imports/${preview.id}/commit`, { method: 'POST', body: { replace: true } })).status, 200);
+
+  const alerts = async (extra = '') => (await request(`/api/revenue/alerts?month=2031-03&kpiMode=0${extra}`)).json();
+  // Other tests leave lines behind in this database: only this test's groups are looked at.
+  const kindsOf = (data) => Object.fromEntries(data.items.filter((item) => item.groupCode.startsWith('AL')).map((item) => [item.groupCode, item.kinds]));
+  const at30 = await alerts();
+  assert.deepEqual(kindsOf(at30), {
+    AL1: ['decline', 'falling'],        // 900 → 500, and 1000 → 900 → 500
+    AL3: ['decline', 'noRevenue', 'falling'], // 700 → 600 → nothing, with a line in service all month
+    AL4: ['noRevenue']                  // lines in service, never in the report
+  });
+  assert.deepEqual([at30.threshold, at30.hasPrevious], [30, true]);
+  assert.equal(at30.counts.falling, at30.items.filter((item) => item.kinds.includes('falling')).length);
+  const al1 = at30.items.find((item) => item.groupCode === 'AL1');
+  assert.deepEqual([al1.lineRevenue, al1.previousLineRevenue, al1.beforeLineRevenue, al1.change, Math.round(al1.changeRate * 1000) / 1000, al1.inReport], [500, 900, 1000, -400, -0.444, true]);
+  assert.deepEqual([at30.items.find((item) => item.groupCode === 'AL4').inReport, at30.items.find((item) => item.groupCode === 'AL4').managerName], [false, '异动经理乙']);
+  // AL5 opened late in the month and AL6 is rising: neither is listed. A lower threshold adds AL2 (-20%).
+  assert.deepEqual(Object.keys(kindsOf(await alerts('&threshold=20'))).sort(), ['AL1', 'AL2', 'AL3', 'AL4']);
+  // The manager filter of the revenue page applies, by the report's manager id (the ledger's name for AL4).
+  assert.deepEqual(Object.keys(kindsOf(await alerts('&managers=AM2'))), ['AL4']);
+  // A month whose previous report is missing can only show lines without revenue.
+  const first = await alerts().then(() => request('/api/revenue/alerts?month=2031-01&kpiMode=0')).then((response) => response.json());
+  assert.equal(first.hasPrevious, false);
+  assert.ok(first.items.every((item) => item.kinds.join() === 'noRevenue'));
+
+  db.exec("DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_code LIKE 'AL%'");
+});
+
+test('年度平均专线 ARPU is the months\' average 专线收入 over their average month-end lines in service', async () => {
+  const row = (month, category, revenue) => ({ 月份: month, 集团编码: 'YA1', 集团名称: '年度集团', 集团客户经理ID: 'Y1', 集团客户经理: '年度经理',
+    产品大类ID: category === '专线' ? 'HLZX' : 'YUN', 产品大类名称: category === '专线' ? '互联网专线' : '云服务', 政企分类产品: category, 出账金额: '0', 税费: '0', 调账金额: '0', 调账税费: '0', 计算后信息化收入: revenue });
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([row(203103, '专线', 3000), row(203103, '其他', 1000), row(203104, '专线', 5000)]), 'BOSS');
+  const form = new FormData();
+  form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), '收入.xlsx');
+  const preview = await (await request('/api/revenue/imports/preview', { method: 'POST', body: form })).json();
+  assert.equal((await request(`/api/revenue/imports/${preview.id}/commit`, { method: 'POST', body: { replace: true } })).status, 200);
+  const yearArpu = async () => (await request('/api/revenue/year-arpu?year=2031&kpiMode=0')).json();
+  // Lines other tests left behind count too: only what this test adds is compared.
+  const before = await yearArpu();
+  assert.deepEqual(before.months.map((item) => item.month), ['2031-03', '2031-04']);
+
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, status_time, updated_at)
+    VALUES ('YA1', '年度集团', ?, '互联网专线', ?, ?, '年度经理', ?, ?, ?)`);
+  insert.run('YAL1', '正常在用', '正常在用', '2030-01-01', null, nowIso());
+  insert.run('YAL2', '停机', '停机', '2030-01-01', '2030-06-01', nowIso());
+  insert.run('YAL3', '正式销户', '正式销户', '2030-01-01', '2031-04-15', nowIso());  // in service at March's end only
+  insert.run('YAL4', '停机执行中', '停机执行中', '2031-03-05', '2031-03-20', nowIso());
+  insert.run('YAL5', '正常在用', '正常在用', '2031-05-02', null, nowIso());        // opened after April
+  const after = await yearArpu();
+  assert.deepEqual(after.months.map((item, index) => item.lineCount - before.months[index].lineCount), [4, 3]);
+  assert.deepEqual(after.months.map((item) => item.lineRevenue), [3000, 5000]); // 专线 only
+  const lineMonths = after.months.reduce((total, item) => total + item.lineCount, 0);
+  assert.equal(after.monthCount, 2);
+  assert.equal(after.totalLineRevenue, 8000);
+  assert.equal(after.averageLineRevenue, 4000);
+  assert.equal(after.averageLineCount, Math.round((lineMonths / 2) * 10) / 10);
+  assert.equal(after.arpu, Math.round((8000 / lineMonths) * 100) / 100);
+  // A year without a report shows nothing rather than a zero.
+  const empty = await (await request('/api/revenue/year-arpu?year=2032&kpiMode=0')).json();
+  assert.deepEqual([empty.monthCount, empty.arpu, empty.averageLineRevenue, empty.averageLineCount], [0, null, null, null]);
+
+  db.exec("DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_code = 'YA1'");
 });
 
 test('logout invalidates the session cookie', async () => {

@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS revenue_audit (
 );
 CREATE TABLE IF NOT EXISTS revenue_settings (id INTEGER PRIMARY KEY CHECK(id = 1), tolerance_cents INTEGER NOT NULL);
 INSERT OR IGNORE INTO revenue_settings(id, tolerance_cents) VALUES(1, 1);
+CREATE TABLE IF NOT EXISTS revenue_line_snapshot (
+  month TEXT NOT NULL, group_code TEXT NOT NULL, manager_name TEXT, line_count INTEGER NOT NULL,
+  PRIMARY KEY(month, group_code)
+);
+CREATE TABLE IF NOT EXISTS revenue_line_snapshot_month (month TEXT PRIMARY KEY, line_total INTEGER NOT NULL, created_at TEXT NOT NULL);
 `;
 
 export function transaction(db, fn) {
@@ -66,7 +71,7 @@ export function serviceView(row) {
     createdAt: row.created_at, updatedAt: row.updated_at, deleted: Boolean(row.deleted) };
 }
 
-export function createRevenueStore({ db, uploadDir, leasedLineSource }) {
+export function createRevenueStore({ db, uploadDir, leasedLineSource, currentMonth }) {
   db.exec(revenueSchema);
   // Copy the figures of rows stored before they had their own columns: once, at start-up, rather
   // than during the first page someone opens.
@@ -78,7 +83,7 @@ export function createRevenueStore({ db, uploadDir, leasedLineSource }) {
   const audit = (type, id, action, before, after, actor) => db.prepare(`INSERT INTO revenue_audit
     (entity_type, entity_id, action, before_json, after_json, actor, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)`).run(
     type, id, action, before === null ? null : JSON.stringify(before), after === null ? null : JSON.stringify(after), actor, new Date().toISOString());
-  const queries = createRevenueQueries({ db, leasedLineSource });
+  const queries = createRevenueQueries({ db, leasedLineSource, ...(currentMonth ? { currentMonth } : {}) });
 
   function settings(payload, actor) {
     const current = { tolerance: money(db.prepare('SELECT tolerance_cents FROM revenue_settings WHERE id = 1').get().tolerance_cents) };

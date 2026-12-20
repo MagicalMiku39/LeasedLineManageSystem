@@ -42,7 +42,9 @@ export function estimateLine(line, month) {
   return { gross, net: rate === null ? null : netCents(gross, rate), rate, oneTime: billable ? oneTime : 0 };
 }
 
-export function createRevenueQueries({ db, leasedLineSource }) {
+const beijingMonth = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+
+export function createRevenueQueries({ db, leasedLineSource, currentMonth = beijingMonth }) {
   const activeMonths = () => db.prepare('SELECT month, batch_id FROM revenue_batch_month WHERE active = 1 ORDER BY month DESC').all();
   let aggregateCache = { key: null, rows: [] };
   let managerCache = { key: null, rows: [] };
@@ -130,20 +132,91 @@ export function createRevenueQueries({ db, leasedLineSource }) {
     const dated = db.prepare(`SELECT group_code, product_status_name, ledger_status, start_time, status_time
       FROM ${leasedLineSource(query)} WHERE COALESCE(group_code, '') <> ''`).all();
     const monthEnds = new Map();
-    const linesAt = (period, groupCode) => {
+    const countsAt = (period) => {
       if (!monthEnds.has(period)) {
         const counts = new Map();
         for (const line of dated) if (inServiceAtMonthEnd(line, period)) counts.set(line.group_code, (counts.get(line.group_code) || 0) + 1);
         monthEnds.set(period, counts);
       }
-      return monthEnds.get(period).get(groupCode) || 0;
+      return monthEnds.get(period);
     };
-    // A set of groups' ARPU for a month: their line revenue together over their lines together.
-    const arpuFor = (rows, period) => {
-      const lineCount = rows.reduce((total, row) => total + linesAt(period, row.groupCode), 0);
+    const linesAt = (period, groupCode) => countsAt(period).get(groupCode) || 0;
+    // ARPU's lines: only the ten KPI products, whatever the KPI switch, and frozen once a month is
+    // over and has its report, so later changes to the ledger leave past months as they were.
+    const arpu = arpuLines(months.map((item) => item.month));
+    // A set of groups' ARPU for a month: their line revenue together over their lines together,
+    // plus the lines of groups in service that month's report leaves out (`absent`), which have no revenue.
+    const arpuFor = (rows, period, absent = []) => {
+      const lineCount = rows.reduce((total, row) => total + arpu.linesAt(period, row.groupCode), 0) + absent.reduce((total, row) => total + row.count, 0);
       return { monthEndLineCount: lineCount, arpu: rows.length ? arpuOf(sum(rows, 'lineCents'), lineCount) : null };
     };
-    return { months, batches, services, extensions, aggregates, indexed, lineCounts, matchedGroups, linesAt, arpuFor };
+    // Groups with lines in service at a month's end that the month's report does not list, each under
+    // its ledger manager (and that manager's id in the reports, where the reports name them).
+    const idByName = new Map(aggregates.filter((row) => row.managerName).map((row) => [row.managerName, row.managerId]));
+    const absentAt = (period) => {
+      const reported = new Set(aggregates.filter((row) => row.month === period).map((row) => row.groupCode));
+      return [...arpu.groupsAt(period)].filter(([code]) => !reported.has(code))
+        .map(([code, group]) => ({ groupCode: code, managerName: group.manager, managerId: idByName.get(group.manager) ?? null, count: group.count }));
+    };
+    return { months, batches, services, extensions, aggregates, indexed, lineCounts, matchedGroups, linesAt, arpu, arpuFor, absentAt };
+  }
+
+  /**
+   * Month-end lines in service (正常在用, 停机执行中, 停机) of the ten KPI products, per group, with
+   * the ledger's manager of each group. A month that has ended and has a report is written down the
+   * first time it is needed and read back from then on; any other month is worked out from the ledger.
+   */
+  function arpuLines(reportMonths) {
+    const thisMonth = currentMonth();
+    const frozen = new Map();
+    const readFrozen = (period) => db.prepare('SELECT group_code, manager_name, line_count FROM revenue_line_snapshot WHERE month = ?').all(period);
+    const frozenMonths = new Set(db.prepare('SELECT month FROM revenue_line_snapshot_month').all().map((row) => row.month));
+    let dated = null;
+    const live = (period) => {
+      dated ??= db.prepare(`SELECT group_code, manager_name, product_status_name, ledger_status, start_time, status_time
+        FROM ${leasedLineSource({ kpiMode: '1' })} WHERE COALESCE(group_code, '') <> ''`).all();
+      const groups = new Map();
+      const managers = new Map();
+      for (const line of dated) {
+        const names = managers.get(line.group_code) || new Map();
+        const name = String(line.manager_name ?? '').trim();
+        if (name) names.set(name, (names.get(name) || 0) + 1);
+        managers.set(line.group_code, names);
+        if (inServiceAtMonthEnd(line, period)) groups.set(line.group_code, (groups.get(line.group_code) || 0) + 1);
+      }
+      const managerOf = (code) => [...(managers.get(code) || new Map()).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
+      return [...groups].map(([code, count]) => ({ group_code: code, manager_name: managerOf(code), line_count: count }));
+    };
+    for (const period of reportMonths) {
+      if (period >= thisMonth || frozenMonths.has(period)) continue;
+      const rows = live(period);
+      const at = new Date().toISOString();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        // Another request may have written it in the meantime: the first one stands.
+        if (!db.prepare('SELECT 1 FROM revenue_line_snapshot_month WHERE month = ?').get(period)) {
+          const insert = db.prepare('INSERT INTO revenue_line_snapshot (month, group_code, manager_name, line_count) VALUES (?, ?, ?, ?)');
+          for (const row of rows) insert.run(period, row.group_code, row.manager_name, row.line_count);
+          db.prepare('INSERT INTO revenue_line_snapshot_month (month, line_total, created_at) VALUES (?, ?, ?)')
+            .run(period, rows.reduce((total, row) => total + row.line_count, 0), at);
+        }
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      frozenMonths.add(period);
+    }
+    const groupsAt = (period) => {
+      if (!frozen.has(period)) {
+        const rows = frozenMonths.has(period) ? readFrozen(period) : live(period);
+        frozen.set(period, new Map(rows.map((row) => [row.group_code, { count: row.line_count, manager: row.manager_name }])));
+      }
+      return frozen.get(period);
+    };
+    return {
+      groupsAt,
+      linesAt: (period, code) => groupsAt(period).get(code)?.count || 0,
+      totalAt: (period) => [...groupsAt(period).values()].reduce((total, row) => total + row.count, 0),
+      frozenAt: (period) => frozenMonths.has(period)
+    };
   }
 
   function groupView(group, ctx, month) {
@@ -158,6 +231,125 @@ export function createRevenueQueries({ db, leasedLineSource }) {
       ...comparison(group.totalCents, before?.totalCents ?? null) };
   }
 
+  /**
+   * 收入异动: groups whose 专线收入 points to trouble in a month, in three kinds —
+   * decline: down by the threshold or more on the month before (default 30%);
+   * noRevenue: lines in service at the month's end in the ledger, yet no 专线收入 in the report;
+   * falling: down two months running.
+   * Figures are the revenue page's own (report 专线 category); the line count follows the KPI switch.
+   */
+  function alerts(query = {}) {
+    const ctx = context(query);
+    const { month } = ctx;
+    const percentGiven = Number(query.threshold ?? 30);
+    const threshold = (Number.isFinite(percentGiven) ? Math.min(Math.max(percentGiven, 1), 100) : 30) / 100;
+    const empty = { month, previousMonth: month ? previousMonth(month) : null, threshold: threshold * 100, hasPrevious: false, items: [], counts: { decline: 0, noRevenue: 0, falling: 0 } };
+    if (!month || !ctx.batches.has(month)) return empty;
+    const prior = previousMonth(month);
+    const prior2 = previousMonth(prior);
+    const at = (period, code) => ctx.indexed.get(JSON.stringify([period, code]));
+    const lineOf = (period, code) => (ctx.batches.has(period) ? at(period, code)?.lineCents ?? 0 : null);
+
+    // The ledger's name and manager for a group the report does not name this month.
+    const ledger = new Map();
+    for (const row of db.prepare(`SELECT group_code, group_name, manager_name, COUNT(*) AS n FROM ${leasedLineSource(query)}
+      WHERE COALESCE(group_code, '') <> '' GROUP BY group_code, group_name, manager_name ORDER BY n DESC`).all()) {
+      if (!ledger.has(row.group_code)) ledger.set(row.group_code, { name: row.group_name, manager: row.manager_name });
+    }
+    const idByName = new Map(ctx.aggregates.filter((row) => row.managerName).map((row) => [row.managerName, row.managerId]));
+    const selected = String(query.managers ?? '').split('|').filter(Boolean);
+    // Lines that should have billed all month: 正常在用 now and opened before the month began. A stopped
+    // line bills nothing, and one opened during the month may not have billed yet.
+    const billing = new Map(db.prepare(`SELECT group_code, COUNT(*) AS n FROM ${leasedLineSource(query)}
+      WHERE COALESCE(product_status_name, ledger_status, '') = '正常在用' AND (start_time IS NULL OR start_time < ?) AND COALESCE(group_code, '') <> ''
+      GROUP BY group_code`).all(`${month}-01`).map((row) => [row.group_code, row.n]));
+
+    const codes = new Set([...ctx.aggregates.filter((row) => [month, prior].includes(row.month)).map((row) => row.groupCode), ...ledger.keys()]);
+    const items = [];
+    for (const code of codes) {
+      const current = lineOf(month, code);
+      const previous = lineOf(prior, code);
+      const before = lineOf(prior2, code);
+      const lines = ctx.linesAt(month, code);
+      const kinds = [];
+      if (previous !== null && previous > 0 && (current - previous) / previous <= -threshold) kinds.push('decline');
+      const billingLines = billing.get(code) || 0;
+      if (billingLines > 0 && current <= 0) kinds.push('noRevenue');
+      if (before !== null && previous !== null && before > previous && previous > current) kinds.push('falling');
+      if (!kinds.length) continue;
+      const named = at(month, code) || at(prior, code) || at(prior2, code);
+      const fromLedger = ledger.get(code);
+      const managerName = named?.managerName ?? fromLedger?.manager ?? null;
+      const managerId = named?.managerId ?? idByName.get(managerName) ?? null;
+      if (selected.length && !selected.includes(managerId)) continue;
+      items.push({
+        groupCode: code, groupName: named?.groupName ?? fromLedger?.name ?? '', managerName, managerId, kinds,
+        lineRevenue: money(current), previousLineRevenue: money(previous), beforeLineRevenue: money(before),
+        change: previous === null ? null : money(addCents(current, -previous)),
+        changeRate: previous > 0 ? (current - previous) / previous : null,
+        monthEndLineCount: lines, billingLineCount: billingLines, inLedger: ctx.matchedGroups.has(code), inReport: Boolean(named)
+      });
+    }
+    items.sort((a, b) => (a.change ?? 0) - (b.change ?? 0) || b.monthEndLineCount - a.monthEndLineCount || a.groupCode.localeCompare(b.groupCode));
+    const count = (kind) => items.filter((item) => item.kinds.includes(kind)).length;
+    return { ...empty, hasPrevious: ctx.batches.has(prior), items, counts: { decline: count('decline'), noRevenue: count('noRevenue'), falling: count('falling') } };
+  }
+
+  /**
+   * A year's average 专线 ARPU: the average monthly 专线收入 over the average month-end lines in
+   * service, across the months of that year with a revenue report (up to `through` when given).
+   * Revenue is the report's 专线 category for all groups, with nothing added by hand; lines are the
+   * ten KPI products whatever the KPI switch, frozen once a month is over. A month without a report
+   * is left out of both and listed as missing. Managers: a group's revenue and lines go to its
+   * manager in that month's report, or to its ledger manager when the report does not name it.
+   */
+  function yearArpu(query = {}) {
+    const ctx = context({ kpiMode: '1' });
+    const thisMonth = currentMonth();
+    const year = /^\d{4}$/.test(String(query.year ?? '')) ? String(query.year) : thisMonth.slice(0, 4);
+    const through = /^\d{4}-\d{2}$/.test(String(query.through ?? '')) && String(query.through).startsWith(`${year}-`) ? String(query.through) : null;
+    const months = [...ctx.batches.keys()].filter((month) => month.startsWith(`${year}-`) && (!through || month <= through)).sort();
+    // The months that should have a report by now: all of a past year, up to last month this year.
+    const lastFull = year < thisMonth.slice(0, 4) ? 12 : year === thisMonth.slice(0, 4) ? Number(thisMonth.slice(5)) - 1 : 0;
+    const lastExpected = through ? Number(through.slice(5)) : Math.max(lastFull, months.length ? Number(months.at(-1).slice(5)) : 0);
+    const missingMonths = Array.from({ length: lastExpected }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`)
+      .filter((month) => !ctx.batches.has(month));
+
+    const managers = new Map();
+    const credit = (name, cents, lines) => {
+      const key = name || '未填写客户经理';
+      const entry = managers.get(key) || { name: key, cents: 0, lineMonths: 0 };
+      entry.cents = addCents(entry.cents, cents);
+      entry.lineMonths += lines;
+      managers.set(key, entry);
+    };
+    const rows = months.map((month) => {
+      const reported = ctx.aggregates.filter((row) => row.month === month);
+      const lines = ctx.arpu.groupsAt(month);
+      for (const row of reported) credit(row.managerName, row.lineCents, lines.get(row.groupCode)?.count || 0);
+      const inReport = new Set(reported.map((row) => row.groupCode));
+      for (const [code, group] of lines) if (!inReport.has(code)) credit(group.manager, 0, group.count);
+      const lineCents = sum(reported, 'lineCents');
+      const lineCount = ctx.arpu.totalAt(month);
+      return { month, lineRevenue: money(lineCents), lineCount, arpu: arpuOf(lineCents, lineCount), frozen: ctx.arpu.frozenAt(month), lineCents };
+    });
+    const count = rows.length;
+    const averages = (cents, lineMonths) => ({
+      totalLineRevenue: count ? money(cents) : null,
+      averageLineRevenue: count ? money(Math.round(cents / count)) : null,
+      averageLineCount: count ? Math.round((lineMonths / count) * 10) / 10 : null,
+      // 平均收入 / 平均条数 = 全年专线收入 / 各月条数之和.
+      arpu: count ? arpuOf(cents, lineMonths) : null
+    });
+    return {
+      year: Number(year), through, monthCount: count, missingMonths,
+      ...averages(rows.reduce((total, row) => addCents(total, row.lineCents), 0), rows.reduce((total, row) => total + row.lineCount, 0)),
+      months: rows.map(({ lineCents, ...row }) => row),
+      managers: [...managers.values()].map((entry) => ({ name: entry.name, lineMonths: entry.lineMonths, ...averages(entry.cents, entry.lineMonths) }))
+        .sort((a, b) => (b.totalLineRevenue ?? 0) - (a.totalLineRevenue ?? 0) || a.name.localeCompare(b.name))
+    };
+  }
+
   function summary(query = {}) {
     const ctx = context(query);
     const { month } = ctx;
@@ -168,6 +360,10 @@ export function createRevenueQueries({ db, leasedLineSource }) {
     const inScope = (row) => (!selected.length || selected.includes(row.managerId))
       && (!keyword || `${row.groupCode} ${row.groupName}`.toLocaleLowerCase().includes(keyword));
     const current = ctx.aggregates.filter((row) => row.month === month && inScope(row));
+    // ARPU counts every line in service, also in groups the report leaves out that month.
+    const absentIn = (period) => ctx.absentAt(period).filter((row) => (!selected.length || selected.includes(row.managerId))
+      && (!keyword || row.groupCode.toLocaleLowerCase().includes(keyword)));
+    const absent = absentIn(month);
     const priorMonth = previousMonth(month);
     const prior = ctx.aggregates.filter((row) => row.month === priorMonth && inScope(row));
     const total = ctx.batches.has(month) ? sum(current, 'totalCents') : null;
@@ -179,7 +375,7 @@ export function createRevenueQueries({ db, leasedLineSource }) {
       const value = sum(rows, 'totalCents'), line = sum(rows, 'lineCents');
       return { id, name: rows[0].managerName || '未填写客户经理', groupCount: rows.length,
         totalRevenue: money(value), lineRevenue: money(line), supplementRevenue: money(sum(rows, 'supplementCents')),
-        lineShare: share(line, value), ...ctx.arpuFor(rows, month), ...comparison(value, nullableSum(older, 'totalCents')) };
+        lineShare: share(line, value), ...ctx.arpuFor(rows, month, absent.filter((row) => row.managerId === id)), ...comparison(value, nullableSum(older, 'totalCents')) };
     });
     const ungrouped = db.prepare(`SELECT COALESCE(SUM(json_extract(r.data_json, '$.revenue')),0) AS total FROM revenue_source_row r
       JOIN revenue_batch_month b ON b.batch_id = r.batch_id AND b.month = r.month AND b.active = 1
@@ -188,12 +384,12 @@ export function createRevenueQueries({ db, leasedLineSource }) {
       summary: { totalRevenue: money(total), reportRevenue: ctx.batches.has(month) ? money(sum(current, 'reportCents')) : null,
         lineRevenue: ctx.batches.has(month) ? money(sum(current, 'lineCents')) : null,
         supplementRevenue: money(sum(current, 'supplementCents')), groupCount: current.length,
-        ...ctx.arpuFor(current, month),
+        ...ctx.arpuFor(current, month, absent),
         ungroupedRevenue: money(ungrouped), ungroupedScope: '全报表', ...comparison(total, previous) },
       managers, groups: current.map((row) => groupView(row, ctx, month)),
       trend: ctx.months.map(({ month: period }) => {
         const scoped = ctx.aggregates.filter((row) => row.month === period && inScope(row));
-        return { month: period, totalRevenue: money(nullableSum(scoped, 'totalCents')), lineRevenue: money(nullableSum(scoped, 'lineCents')), ...ctx.arpuFor(scoped, period) };
+        return { month: period, totalRevenue: money(nullableSum(scoped, 'totalCents')), lineRevenue: money(nullableSum(scoped, 'lineCents')), ...ctx.arpuFor(scoped, period, absentIn(period)) };
       }).reverse() };
   }
 
@@ -207,7 +403,7 @@ export function createRevenueQueries({ db, leasedLineSource }) {
     const group = current ? groupView(current, ctx, month) : { groupCode: code, groupName: history.at(-1).groupName,
       managerName: null, managerId: null, hasReport: false, totalRevenue: null, lineRevenue: null, reportRevenue: null,
       supplementRevenue: 0, lineShare: null, previousRevenue: null, change: null, changeRate: null,
-      monthEndLineCount: ctx.linesAt(month, code), arpu: null,
+      monthEndLineCount: ctx.arpu.linesAt(month, code), arpu: null,
       currentLineCount: ctx.lineCounts.get(code)?.active ?? 0, matched: ctx.matchedGroups.has(code) };
     const getRows = (period) => db.prepare(`SELECT r.id, r.data_json FROM revenue_source_row r
       JOIN revenue_batch_month b ON b.batch_id = r.batch_id AND b.month = r.month AND b.active = 1
@@ -275,7 +471,7 @@ export function createRevenueQueries({ db, leasedLineSource }) {
       trend: ctx.months.slice().reverse().map(({ month: period }) => {
         const row = ctx.indexed.get(JSON.stringify([period, code]));
         return { month: period, totalRevenue: money(row?.totalCents ?? null), lineRevenue: money(row?.lineCents ?? null), managerName: row?.managerName ?? null,
-          monthEndLineCount: ctx.linesAt(period, code), arpu: row ? arpuOf(row.lineCents, ctx.linesAt(period, code)) : null };
+          monthEndLineCount: ctx.arpu.linesAt(period, code), arpu: row ? arpuOf(row.lineCents, ctx.arpu.linesAt(period, code)) : null };
       }),
       sourceRows: rows.map((row) => ({ ...row, gross: money(row.gross), tax: money(row.tax), adjustment: money(row.adjustment),
         adjustmentTax: money(row.adjustmentTax), revenue: money(row.revenue) })),
@@ -287,5 +483,5 @@ export function createRevenueQueries({ db, leasedLineSource }) {
         WHERE entity_type = 'service' AND entity_id IN (SELECT id FROM revenue_service WHERE group_code = ?)
         ORDER BY id DESC LIMIT 100`).all(code) };
   }
-  return { meta, summary, detail, cacheKey: (query = {}) => cacheKey(query).key };
+  return { meta, summary, detail, alerts, yearArpu, cacheKey: (query = {}) => cacheKey(query).key };
 }

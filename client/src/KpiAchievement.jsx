@@ -10,7 +10,7 @@ import { dataFreshness } from './ledgerChanges.js';
 import { saveWorkbook } from './saveFile.js';
 import { defaultManagers } from './ledger/config.js';
 import { KpiTrendChart, PaceCompare, PolarityBar, SegmentBar, SegmentLegend } from './charts.jsx';
-import { beijingMonth, beijingTime, netClass, signedNumber } from './utils.js';
+import { beijingMonth, beijingTime, displayMoney, netClass, signedNumber } from './utils.js';
 
 const emptyForm = { kind: 'added', group_code: '', group_name: '', manager_name: '', product_type: '', line_count: '', month: '', confidence: '' };
 const kindLabels = { added: '新增', cancelled: '销户' };
@@ -27,6 +27,51 @@ function percent(value, target) {
 
 function gapText(gap) {
   return gap > 0 ? `还差 ${gap}` : gap < 0 ? `超出 ${-gap}` : '正好达成';
+}
+
+// Months as the page says them: 2026-01…2026-06 and 2026-08 read "1–6、8 月".
+function monthSpans(months) {
+  const numbers = months.map((month) => Number(month.slice(5)));
+  const spans = [];
+  for (const number of numbers) {
+    const last = spans.at(-1);
+    if (last && number === last[1] + 1) last[1] = number;
+    else spans.push([number, number]);
+  }
+  return spans.length ? `${spans.map(([from, to]) => (from === to ? from : `${from}–${to}`)).join('、')} 月` : '';
+}
+
+// 年度平均专线 ARPU: the year's average monthly 专线收入 over its average month-end lines in service
+// (ten KPI products), over the months with a revenue report. Each month is listed so it can be checked.
+function YearArpu({ year, state, onRetry }) {
+  const { data, loading, error } = state;
+  return (
+    <div className="kpi-arpu">
+      <h4>年度平均专线 ARPU</h4>
+      {error ? <InlineError message={error} onRetry={onRetry} />
+        : loading && !data ? <p className="operations-rule">读取中…</p>
+        : !data?.monthCount ? <p className="operations-rule">{year} 年还没有导入集团收入报表，暂无法计算。</p>
+        : <>
+          {data.missingMonths.length > 0 && <p className="kpi-arpu-missing" role="status">缺少 {monthSpans(data.missingMonths)}的收入报表，这几个月未计入。</p>}
+          <div className="kpi-metrics kpi-arpu-metrics">
+            <Metric label="年度平均 ARPU（元）" value={displayMoney(data.arpu)} note={`按 ${data.monthCount} 个月（${monthSpans(data.months.map((row) => row.month))}）`} />
+            <Metric label="月均专线收入（元）" value={displayMoney(data.averageLineRevenue)} note={`合计 ${displayMoney(data.totalLineRevenue)}`} />
+            <Metric label="月均存量专线（条）" value={data.averageLineCount.toLocaleString('zh-CN', { maximumFractionDigits: 1 })} note="KPI 十类产品，月底正常在用、停机执行中、停机" />
+          </div>
+          <details className="kpi-arpu-months">
+            <summary>按月明细</summary>
+            <div className="table-scroll">
+              <table className="data-table kpi-table">
+                <thead><tr><th>月份</th><th className="num">专线收入（元）</th><th className="num">月底存量专线</th><th className="num">当月 ARPU（元）</th></tr></thead>
+                <tbody>
+                  {data.months.map((row) => <tr key={row.month}><td>{row.month}</td><td className="num">{displayMoney(row.lineRevenue)}</td><td className="num">{row.lineCount}</td><td className="num">{displayMoney(row.arpu)}</td></tr>)}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>}
+    </div>
+  );
 }
 
 function Metric({ label, value, className, note }) {
@@ -86,6 +131,8 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
   const [targetError, setTargetError] = useState('');
   const [targetSaving, setTargetSaving] = useState(false);
   const [progressId, setProgressId] = useState(null);
+  const [yearArpu, setYearArpu] = useState({ data: null, loading: true, error: '' });
+  const [yearArpuRetry, setYearArpuRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,6 +151,19 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
     return () => controller.abort();
   }, [kpiMode, refreshToken, revision]);
 
+  // The year's average ARPU counts the ten KPI products whatever the KPI switch.
+  const year = data?.year;
+  useEffect(() => {
+    if (!year) return undefined;
+    const controller = new AbortController();
+    setYearArpu((current) => ({ ...current, loading: true, error: '' }));
+    requestJson(`/revenue/year-arpu?${new URLSearchParams({ year })}`, { signal: controller.signal })
+      .then((value) => setYearArpu({ data: value, loading: false, error: '' }))
+      .catch((err) => { if (!isAbort(err)) setYearArpu({ data: null, loading: false, error: `年度 ARPU 读取失败：${err.message}` }); });
+    return () => controller.abort();
+  }, [year, refreshToken, revision, yearArpuRetry]);
+  const managerArpu = useMemo(() => new Map((yearArpu.data?.managers || []).map((row) => [row.name, row])), [yearArpu.data]);
+
   const reload = () => setRevision((value) => value + 1);
   const forecasts = data?.forecasts || [];
   const managerRows = useMemo(() => kpiManagerRows(data?.managers || [], forecasts, scope), [data, forecasts, scope]);
@@ -115,6 +175,12 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
     forecastCancelled: sum.forecastCancelled + row.forecastCancelled,
     expectedNet: sum.expectedNet + row.expectedNet
   }), { added: 0, cancelled: 0, net: 0, forecastAdded: 0, forecastCancelled: 0, expectedNet: 0 }), [managerRows]);
+  // The rows shown together: their revenue over their line-months, as each row's own figure is.
+  const scopeArpu = useMemo(() => {
+    const rows = managerRows.map((row) => managerArpu.get(row.manager_name)).filter(Boolean);
+    const lineMonths = rows.reduce((sum, row) => sum + row.lineMonths, 0);
+    return yearArpu.data?.monthCount && lineMonths > 0 ? Math.round((rows.reduce((sum, row) => sum + row.totalLineRevenue, 0) / lineMonths) * 100) / 100 : null;
+  }, [managerRows, managerArpu, yearArpu.data]);
 
   // A group handed over from the prospect list: start a forecast of new lines for it.
   const formElement = useRef(null);
@@ -147,7 +213,8 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(managerRows.map((row) => ({
           客户经理: row.manager_name, 新增: row.added, 销户: row.cancelled, 净增: row.net,
-          预计新增: row.forecastAdded, 预计销户: row.forecastCancelled, 预计净增: row.expectedNet
+          预计新增: row.forecastAdded, 预计销户: row.forecastCancelled, 预计净增: row.expectedNet,
+          年度平均专线ARPU: managerArpu.get(row.manager_name)?.arpu ?? null
         }))), '客户经理净增');
         XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([...forecasts, ...(data.reserve || []), ...(data.archived || [])].map((row) => ({
           预计类别: kindLabels[row.kind], 月份: `${row.year}年${row.month}月`, 把握度: confidenceName(row.kind, row.confidence),
@@ -437,6 +504,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               <PaceCompare pace={data.pace} value={actual.net} target={target} />
             </div>
           )}
+          {data && <YearArpu year={data.year} state={yearArpu} onRetry={() => setYearArpuRetry((value) => value + 1)} />}
         </section>
 
         <section className="kpi-panel" aria-label="预计达成">
@@ -543,6 +611,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                 <th className="num">预计新增</th>
                 <th className="num">预计销户</th>
                 <th className="num">预计净增</th>
+                <th className="num" title="本年度已导入收入报表月份的专线收入 ÷ 各月月底存量专线（KPI 十类产品）">年度 ARPU（元）</th>
               </tr>
             </thead>
             <tbody>
@@ -556,11 +625,12 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                   <td className="num">{row.forecastAdded}</td>
                   <td className="num">{row.forecastCancelled}</td>
                   <td className={`num ${netClass(row.expectedNet)}`}>{signedNumber(row.expectedNet)}</td>
+                  <td className="num">{yearArpu.data?.monthCount ? displayMoney(managerArpu.get(row.manager_name)?.arpu) : '—'}</td>
                 </tr>
               ))}
               {(loading || !data || managerRows.length === 0) && (
                 <tr className="state-row">
-                  <td colSpan="8" className="empty">{loading ? '正在统计…' : error ? '加载失败，请重试' : '本年度暂无新增或销户'}</td>
+                  <td colSpan="9" className="empty">{loading ? '正在统计…' : error ? '加载失败，请重试' : '本年度暂无新增或销户'}</td>
                 </tr>
               )}
             </tbody>
@@ -575,6 +645,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                   <td className="num">{scopeTotal.forecastAdded}</td>
                   <td className="num">{scopeTotal.forecastCancelled}</td>
                   <td className={`num ${netClass(scopeTotal.expectedNet)}`}>{signedNumber(scopeTotal.expectedNet)}</td>
+                  <td className="num">{displayMoney(scopeArpu)}</td>
                 </tr>
               </tfoot>
             )}

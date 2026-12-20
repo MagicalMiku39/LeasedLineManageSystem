@@ -1,6 +1,8 @@
 import React, { useEffect, useImperativeHandle, useState } from 'react';
-import { ArrowRight, FileSpreadsheet, RefreshCw } from 'lucide-react';
-import { isAbort, requestJson } from './api.js';
+import { ArrowRight, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
+import { apiBase, isAbort, requestJson } from './api.js';
+import { saveFile } from './saveFile.js';
+import { beijingMonth } from './utils.js';
 import { ProgressMeter } from './charts.jsx';
 import { DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
 import { changeTypes, dataFreshness } from './ledgerChanges.js';
@@ -103,6 +105,64 @@ function StrategicChanges({ strategic, onNavigate }) {
   );
 }
 
+// The month before the current one (Beijing time): the last full month, which a monthly report is usually for.
+function lastFullMonth() {
+  const [year, month] = beijingMonth().split('-').map(Number);
+  return month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+}
+
+/**
+ * 专线经营月报: pick a month, take it as a Word report to present or an Excel workbook with every
+ * list. Both are written by the server from the same figures.
+ */
+function MonthlyReport({ kpiMode }) {
+  const [month, setMonth] = useState(lastFullMonth);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+
+  async function download(format) {
+    setBusy(format);
+    setError('');
+    setDone('');
+    try {
+      let response;
+      try {
+        response = await fetch(`${apiBase}/reports/monthly?${new URLSearchParams({ month, format, kpiMode: kpiMode ? '1' : '0' })}`);
+      } catch {
+        throw new Error('无法连接服务，请确认服务正在运行');
+      }
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || `生成失败（${response.status}）`);
+      }
+      const name = `专线经营月报-${month}${kpiMode ? '' : '-全部产品'}.${format}`;
+      await saveFile(await response.blob(), name);
+      setDone(`已导出 ${name}`);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <section className="rev-section workbench-report" aria-label="月度经营报告">
+      <div className="rev-section-heading"><h3>月度经营报告</h3></div>
+      <div className="workbench-report-row">
+        <label className="month-field">
+          报告月份
+          <input type="month" value={month} max={beijingMonth()} onChange={(event) => { setMonth(event.target.value); setDone(''); }} />
+        </label>
+        <button type="button" disabled={Boolean(busy) || !month} onClick={() => download('docx')}><FileText size={15} /> {busy === 'docx' ? '正在生成…' : '导出 Word'}</button>
+        <button type="button" disabled={Boolean(busy) || !month} onClick={() => download('xlsx')}><FileSpreadsheet size={15} /> {busy === 'xlsx' ? '正在生成…' : '导出 Excel'}</button>
+        {done && <span className="workbench-report-done" role="status">{done}</span>}
+      </div>
+      {error && <Notice error>{error}</Notice>}
+    </section>
+  );
+}
+
 /**
  * 运营中心 → 导入概览: what the latest ledger import changed and what is left to act on. Each
  * part links to the page where it is handled; nothing here is a figure of its own.
@@ -135,6 +195,7 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
         <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span>
       </div>
       {state.error && <Notice error>{state.error}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
+      <MonthlyReport kpiMode={kpiMode} />
 
       {state.loading && !data ? <Loader /> : data && (
         <>

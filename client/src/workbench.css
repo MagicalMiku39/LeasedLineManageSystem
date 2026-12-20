@@ -38,3 +38,15 @@
   .workbench-todo { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
   .workbench-todo > button { grid-column: 1 / -1; justify-self: start; }
 }
+
+/* 月度经营报告 */
+.workbench-report { margin-bottom: 16px; }
+.workbench-report-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.workbench-report-row .month-field { margin: 0; }
+.workbench-report-row button { display: inline-flex; align-items: center; gap: 6px; }
+.workbench-report-done { align-self: center; color: var(--muted); font-size: 13px; }
+@media (max-width: 520px) {
+  .workbench-report-row .month-field { width: 100%; }
+  .workbench-report-row button { flex: 1 1 calc(50% - 6px); min-width: 0; justify-content: center; }
+  .workbench-report-done { flex-basis: 100%; }
+}

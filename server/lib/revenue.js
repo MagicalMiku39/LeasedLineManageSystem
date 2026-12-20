@@ -85,6 +85,8 @@ export function createRevenueRouter({ db, uploadDir, leasedLineSource, beforeCom
     }
   });
   router.get('/summary', (req, res) => res.json(store.summary(req.query)));
+  router.get('/alerts', (req, res) => res.json(store.alerts(req.query)));
+  router.get('/year-arpu', (req, res) => res.json(store.yearArpu(req.query)));
   router.get('/groups/:code/services', (req, res) => res.json(store.detail(req.params.code, req.query).services));
   router.get('/groups/:code', (req, res) => res.json(store.detail(req.params.code, req.query)));
   router.post('/services', (req, res) => res.json(store.saveService(null, req.body, actor(req))));
@@ -98,5 +100,10 @@ export function createRevenueRouter({ db, uploadDir, leasedLineSource, beforeCom
     const inputError = error instanceof multer.MulterError || error.type === 'entity.parse.failed' || error.type === 'entity.too.large' || error instanceof URIError;
     res.status(known || inputError ? 400 : 500).json({ error: known ? error.message : inputError ? '请求格式无效或上传文件超过 32MB 限制' : '收入模块操作失败，请稍后重试' });
   });
+  // For the monthly report: the months with a report, and one month's summary as the page shows it.
+  router.months = () => store.meta().months;
+  router.summary = (query = {}) => store.summary(query);
+  router.alerts = (query = {}) => store.alerts(query);
+  router.yearArpu = (query = {}) => store.yearArpu(query);
   return router;
 }

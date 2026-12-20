@@ -22,11 +22,11 @@ function workbook(rows, name = 'BOSS') {
   const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(rows), name);
   return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
 }
-function context(t) {
+function context(t, options = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'revenue-tests-'));
   const db = new DatabaseSync(':memory:'); db.exec('PRAGMA foreign_keys = ON'); db.exec(schemaSql);
   const leasedLineSource = (query) => String(query.kpiMode ?? '1') !== '0' ? "(SELECT * FROM leased_line WHERE product_name = '互联网专线')" : 'leased_line';
-  const store = createRevenueStore({ db, uploadDir: directory, leasedLineSource });
+  const store = createRevenueStore({ db, uploadDir: directory, leasedLineSource, ...options });
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
   const load = (rows) => { const result = store.preview(workbook(rows), '测试收入.xlsx', 'tester'); store.commit(result.id, { replace: true }, 'tester'); return result; };
   return { db, store, load, directory, leasedLineSource };
@@ -178,8 +178,8 @@ test('ARPU is a month\'s line revenue over the lines in service at that month\'s
   assert.deepEqual([group(october, '003').monthEndLineCount, group(october, '003').arpu], [0, null]);
   assert.deepEqual(october.trend.map((row) => [row.month, row.monthEndLineCount, row.arpu]), [['2026-09', 3, 156.67], ['2026-10', 3, 125]]);
 
-  // The KPI switch chooses which lines are counted, as everywhere else.
-  assert.deepEqual([group(store.summary({ month: '2026-09', kpiMode: '0' }), '001').monthEndLineCount, group(store.summary({ month: '2026-09', kpiMode: '0' }), '001').arpu], [3, 100]);
+  // ARPU counts only the ten KPI products, whatever the KPI switch.
+  assert.deepEqual([group(store.summary({ month: '2026-09', kpiMode: '0' }), '001').monthEndLineCount, group(store.summary({ month: '2026-09', kpiMode: '0' }), '001').arpu], [2, 150]);
 
   const detail = store.detail('001', { month: '2026-10', kpiMode: '1' });
   assert.deepEqual([detail.group.monthEndLineCount, detail.group.arpu], [3, 110]);
@@ -279,4 +279,67 @@ test('income HTTP routes expose validation errors and preserve authenticated act
     assert.equal((await send(`/services/${saved.id}`, 'DELETE', { version: saved.version })).status, 200);
     assert.equal((await fetch(base + '/imports/preview', { method: 'POST' })).status, 400);
   } finally { await new Promise((resolve) => server.close(resolve)); }
+});
+
+test('年度平均专线 ARPU: ten KPI products whatever the switch, past months frozen, missing months named, split by manager', (t) => {
+  let today = '2026-10';
+  const { db, store, load } = context(t, { currentMonth: () => today });
+  const insert = db.prepare("INSERT INTO leased_line(group_code, group_name, group_product_code, product_name, product_status_name, manager_name, start_time, status_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  insert.run('001', '测试集团', 'Y1', '互联网专线', '正常在用', '刘洋', '2025-01-01', null);
+  insert.run('001', '测试集团', 'Y2', '互联网专线', '停机', '刘洋', '2025-01-01', '2026-06-01');
+  insert.run('001', '测试集团', 'Y3', '传输专线', '正常在用', '刘洋', '2025-01-01', null);        // outside this test's KPI products
+  insert.run('004', '只在台账', 'Y4', '互联网专线', '正常在用', '王倩', '2025-01-01', null);       // never in the report
+  load([
+    fixture({ 月份: 202607, 计算后信息化收入: 300 }),
+    fixture({ 月份: 202607, 产品大类ID: 'YUN', 产品大类名称: '云服务', 政企分类产品: '其他', 计算后信息化收入: 999 }),
+    fixture({ 月份: 202609, 计算后信息化收入: 600 })
+  ]);
+  const year = (query = {}) => store.yearArpu({ year: '2026', ...query });
+
+  const first = year();
+  // 900 of 专线收入 over two months; 3 lines at each month's end (Y1, Y2, Y4); August has no report.
+  assert.deepEqual([first.monthCount, first.totalLineRevenue, first.averageLineRevenue, first.averageLineCount, first.arpu], [2, 900, 450, 3, 150]);
+  assert.deepEqual(first.missingMonths, ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-08']);
+  assert.deepEqual(first.months.map((row) => [row.month, row.lineCount, row.arpu, row.frozen]), [['2026-07', 3, 100, true], ['2026-09', 3, 200, true]]);
+  // The KPI switch does not change it.
+  assert.deepEqual(year({ kpiMode: '0' }).arpu, 150);
+  // Managers: the report's manager for its groups, the ledger's for a group the report leaves out.
+  assert.deepEqual(first.managers.map((row) => [row.name, row.totalLineRevenue, row.averageLineCount, row.arpu]), [['张凯', 900, 2, 225], ['王倩', 0, 1, 0]]);
+
+  // Later changes to the ledger leave finished months as they were; the monthly ARPU agrees.
+  db.prepare("UPDATE leased_line SET product_status_name = '正式销户', status_time = '2026-05-01' WHERE group_product_code = 'Y2'").run();
+  insert.run('001', '测试集团', 'Y5', '互联网专线', '正常在用', '刘洋', '2025-01-01', null);
+  assert.deepEqual(year().months.map((row) => row.lineCount), [3, 3]);
+  assert.deepEqual(store.summary({ month: '2026-09' }).groups.find((row) => row.groupCode === '001').monthEndLineCount, 2);
+
+  // A month whose report comes in before it is over is worked out from the ledger until it ends.
+  load([fixture({ 月份: 202610, 计算后信息化收入: 300 })]);
+  assert.deepEqual(year().months.at(-1), { month: '2026-10', lineRevenue: 300, lineCount: 3, arpu: 100, frozen: false });
+  today = '2026-11';
+  insert.run('001', '测试集团', 'Y6', '互联网专线', '正常在用', '刘洋', '2025-01-01', null);
+  assert.deepEqual(year().months.at(-1).lineCount, 4);
+  assert.equal(year().months.at(-1).frozen, true);
+  // Up to a chosen month, for the monthly report; a missing month is named up to there.
+  assert.deepEqual([year({ through: '2026-08' }).monthCount, year({ through: '2026-08' }).missingMonths.at(-1)], [1, '2026-08']);
+  // A year with no report at all shows no figures.
+  assert.deepEqual([year({ year: '2025' }).arpu, year({ year: '2025' }).missingMonths.length], [null, 12]);
+});
+
+test('a month\'s ARPU totals count the lines of groups its report leaves out, under their ledger manager', (t) => {
+  const { db, store, load } = context(t, { currentMonth: () => '2031-01' });
+  const insert = db.prepare("INSERT INTO leased_line(group_code, group_name, group_product_code, product_name, product_status_name, manager_name, start_time, status_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  insert.run('001', '测试集团', 'Z1', '互联网专线', '正常在用', '张凯', '2025-01-01', null);
+  insert.run('004', '只在台账', 'Z2', '互联网专线', '正常在用', '张凯', '2025-01-01', null);
+  insert.run('005', '另一经理', 'Z3', '互联网专线', '正常在用', '王倩', '2025-01-01', null);
+  load([fixture({ 计算后信息化收入: 300 }), fixture({ 集团编码: '006', 集团名称: '王倩集团', 集团客户经理ID: 'M2', 集团客户经理: '王倩', 计算后信息化收入: 0 })]);
+  const data = store.summary({ month: '2026-09' });
+  // 300 over 3 lines: 001's, and 004's and 005's though the report does not list them.
+  assert.deepEqual([data.summary.monthEndLineCount, data.summary.arpu], [3, 100]);
+  // The group itself still shows only its own lines; a manager's total takes their left-out groups.
+  assert.deepEqual([data.groups.find((row) => row.groupCode === '001').monthEndLineCount], [1]);
+  assert.deepEqual(data.managers.map((row) => [row.name, row.monthEndLineCount, row.arpu]).sort(), [['张凯', 2, 150], ['王倩', 1, 0]]);
+  // Picking a manager keeps to their groups, left-out ones included.
+  assert.deepEqual(store.summary({ month: '2026-09', managers: 'M2' }).summary.monthEndLineCount, 1);
+  // The same month in the year's figures agrees.
+  assert.deepEqual(store.yearArpu({ year: '2026' }).months.map((row) => [row.month, row.lineCount, row.arpu]), [['2026-09', 3, 100]]);
 });

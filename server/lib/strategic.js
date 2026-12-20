@@ -243,24 +243,30 @@ export function createStrategicRouter({ db, leasedLineSource, currentUser, norma
     return { listed, changes };
   };
 
-  router.get('/', (req, res) => {
-    const groups = groupRows(leasedLineSource(req.query));
+  function summaryOf(groups) {
     const count = (key) => groups.filter((row) => row.status === key).length;
     const total = groups.length;
+    return {
+      total,
+      penetrated: count('penetrated'),
+      lost: count('lost'),
+      untouched: count('untouched'),
+      penetrationRate: total > 0 ? count('penetrated') / total : null,
+      activeLines: groups.reduce((sum, row) => sum + row.activeLines, 0),
+      activeMonthlyFee: groups.reduce((sum, row) => sum + row.activeMonthlyFee, 0)
+    };
+  }
+  // For the monthly report: the penetration figures as the page shows them now.
+  router.summary = (query = {}) => ({ from: customers().from, ...summaryOf(groupRows(leasedLineSource(query))) });
+
+  router.get('/', (req, res) => {
+    const groups = groupRows(leasedLineSource(req.query));
     const from = customers().from;
     res.json({
       list: from === 'strategic' ? lastImport() : null,
       // 'directory' while no strategic list has been imported: the full group list's 战客 groups.
       from,
-      summary: {
-        total,
-        penetrated: count('penetrated'),
-        lost: count('lost'),
-        untouched: count('untouched'),
-        penetrationRate: total > 0 ? count('penetrated') / total : null,
-        activeLines: groups.reduce((sum, row) => sum + row.activeLines, 0),
-        activeMonthlyFee: groups.reduce((sum, row) => sum + row.activeMonthlyFee, 0)
-      },
+      summary: summaryOf(groups),
       groups
     });
   });

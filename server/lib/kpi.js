@@ -227,6 +227,8 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
   }
 
   /** Forecasts with something to look at, for the notice after an import. */
+  // For the monthly report: a year's net target as set on the KPI page.
+  router.targetFor = (year) => targetFor(year);
   router.countSuggestions = () => forecastRows(currentPeriod().year)
     .reduce((sum, forecast) => sum + Math.min(suggestionsFor(forecast).length, forecast.remaining), 0);
 

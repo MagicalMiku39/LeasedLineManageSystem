@@ -418,3 +418,11 @@ button.group-link:hover { background: none; box-shadow: none; text-decoration: u
   .ext-tier-sum { display: none; }
   .ext-page .operations-heading { flex-direction: column; }
 }
+
+/* 年度平均专线 ARPU */
+.kpi-arpu { padding: 16px 0 0; margin-top: 16px; border-top: 1px solid var(--rule); }
+.kpi-arpu h4 { margin: 0 0 10px; }
+.kpi-arpu-metrics { border-bottom: 0; padding-bottom: 8px; }
+.kpi-arpu-months summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.kpi-arpu-months .table-scroll { margin-top: 8px; }
+.kpi-arpu-missing { margin: 0 0 10px; color: #92400e; font-size: 13px; }

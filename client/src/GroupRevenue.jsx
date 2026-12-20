@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Building2, ChevronLeft, ChevronRight, FileSpreadsheet, History, ListChecks, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload, UsersRound, X, Pencil, CircleAlert } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Building2, ChevronLeft, ChevronRight, FileSpreadsheet, History, ListChecks, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload, UsersRound, X, Pencil, CircleAlert, TrendingDown } from 'lucide-react';
 import './revenue.css';
 import { GroupedBars } from './charts.jsx';
 import { saveWorkbook } from './saveFile.js';
@@ -57,8 +57,8 @@ function Metrics({ data }) {
   </section>;
 }
 
-export function DataTable({ rows, columns, rowKey, initialSort, empty = '暂无记录', pageSize = 30 }) {
-  const [sort, setSort] = useState({ key: initialSort || columns[0].key, direction: 'desc' });
+export function DataTable({ rows, columns, rowKey, initialSort, initialDirection = 'desc', empty = '暂无记录', pageSize = 30 }) {
+  const [sort, setSort] = useState({ key: initialSort || columns[0].key, direction: initialDirection });
   const [page, setPage] = useState(1);
   const sorted = useMemo(() => [...rows].sort((a, b) => {
     const left = a[sort.key], right = b[sort.key];
@@ -237,10 +237,47 @@ function GroupDetail({ data, month, onOpenLine, onRefresh, onOpenGroup }) {
   </>;
 }
 
+// 收入异动: what each kind means, in the words shown beside the group.
+const alertKinds = {
+  decline: { label: '环比下降', note: (data) => `专线收入较上月下降 ${data.threshold}% 及以上` },
+  noRevenue: { label: '有线无收入', note: () => '台账有月初前开通、现为正常在用的专线，报表里当月没有专线收入' },
+  falling: { label: '连续下滑', note: () => '专线收入连续两个月下降' }
+};
+
+function AlertsView({ data, threshold, onThreshold, onOpen, onOpenGroup }) {
+  const [kind, setKind] = useState('all');
+  const rows = kind === 'all' ? data.items : data.items.filter((row) => row.kinds.includes(kind));
+  return <section className="rev-section">
+    <div className="rev-section-heading"><h3>收入异动 <span>{data.items.length}</span></h3>
+      <label className="rev-alert-threshold">下降门槛<select aria-label="环比下降门槛" value={threshold} onChange={(event) => onThreshold(Number(event.target.value))}>{[20, 30, 40, 50].map((value) => <option key={value} value={value}>{value}%</option>)}</select></label>
+    </div>
+    {!data.hasPrevious && <Notice>{data.previousMonth} 的收入报表未导入，无法计算环比下降和连续下滑，只列出“有线无收入”。</Notice>}
+    <div className="rev-segment rev-alert-kinds" role="group" aria-label="异动类型">
+      <button aria-pressed={kind === 'all'} onClick={() => setKind('all')}>全部 {data.items.length}</button>
+      {Object.entries(alertKinds).map(([key, item]) => <button key={key} aria-pressed={kind === key} title={item.note(data)} onClick={() => setKind(key)}>{item.label} {data.counts[key]}</button>)}
+    </div>
+    <DataTable rows={rows} rowKey="groupCode" initialSort="change" initialDirection="asc" columns={[
+      // A group in the report opens its revenue detail; one the report never names opens its 集团档案.
+      { key: 'groupName', label: '集团', render: (row) => (row.inReport || onOpenGroup)
+        ? <button className="rev-link rev-cell-stack rev-group-name" title={row.inReport ? '查看收入详情' : '报表中没有这个集团，查看集团档案'} onClick={() => (row.inReport ? onOpen(row.groupCode) : onOpenGroup(row.groupCode))}><strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small></button>
+        : <div className="rev-cell-stack"><strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small></div> },
+      { key: 'managerName', label: '客户经理', render: (row) => row.managerName || '—' },
+      { key: 'kinds', label: '异动', sortable: false, render: (row) => <div className="rev-alert-tags">{row.kinds.map((key) => <span key={key} className={`rev-alert-tag ${key}`} title={alertKinds[key].note(data)}>{alertKinds[key].label}</span>)}</div> },
+      { key: 'lineRevenue', label: '本月专线收入', numeric: true, render: (row) => format(row.lineRevenue) },
+      { key: 'previousLineRevenue', label: '上月', numeric: true, render: (row) => format(row.previousLineRevenue) },
+      { key: 'beforeLineRevenue', label: '前月', numeric: true, render: (row) => format(row.beforeLineRevenue) },
+      { key: 'change', label: '较上月', numeric: true, render: (row) => <span className={tone(row.change)}>{signed(row.change)}</span> },
+      { key: 'changeRate', label: '环比', numeric: true, render: (row) => percent(row.changeRate) },
+      { key: 'billingLineCount', label: '整月正常在用', numeric: true },
+      { key: 'monthEndLineCount', label: '月底在用专线', numeric: true }
+    ]} empty="本月没有符合条件的收入异动" />
+  </section>;
+}
+
 export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManagers, onOpenLine, refreshToken, onOpenGroup }) {
   const [revision, setRevision] = useState(0), [month, setMonth] = useState(''), [selected, setSelected] = useState(null);
   const [view, setView] = useState('managers'), [manager, setManager] = useState(null), [group, setGroup] = useState(null);
-  const [keyword, setKeyword] = useState(''), [filter, setFilter] = useState('all'), [importing, setImporting] = useState(false);
+  const [keyword, setKeyword] = useState(''), [filter, setFilter] = useState('all'), [importing, setImporting] = useState(false), [threshold, setThreshold] = useState(30);
   const [settingsOpen, setSettingsOpen] = useState(false), [tolerance, setTolerance] = useState('0.01'), [settingBusy, setSettingBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const defaultsApplied = useRef(false);
   const refresh = () => setRevision((value) => value + 1);
@@ -262,7 +299,8 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
   const params = new URLSearchParams({ month, kpiMode: kpiMode ? '1' : '0' });
   if (view === 'groups' && manager !== null) params.set('managers', manager);
   else if (selected?.length) params.set('managers', selected.join('|'));
-  const summary = useResource(month && selected !== null && view !== 'history' && !group ? `/summary?${params}` : null, `${revision}:${refreshToken}`);
+  const summary = useResource(month && selected !== null && !['history', 'alerts'].includes(view) && !group ? `/summary?${params}` : null, `${revision}:${refreshToken}`);
+  const alerts = useResource(month && selected !== null && view === 'alerts' && !group ? `/alerts?${params}&threshold=${threshold}` : null, `${revision}:${refreshToken}`);
   const detail = useResource(group && month ? `/groups/${encodeURIComponent(group)}?month=${month}&kpiMode=${kpiMode ? '1' : '0'}` : null, `${revision}:${refreshToken}`);
   const data = summary.data;
   const scopedManagerIds = view === 'groups' && manager !== null ? [manager] : selected || [];
@@ -285,9 +323,9 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
     { key: 'change', label: '变化金额', numeric: true, render: (row) => <span className={tone(row.change)}>{signed(row.change)}</span> },
     { key: 'changeRate', label: '环比', numeric: true, render: (row) => percent(row.changeRate) }
   ];
-  const loading = meta.loading || (group ? detail.loading : summary.loading);
-  const failure = meta.error || (group ? detail.error : summary.error);
-  const exportRows = group ? detail.data?.products : view === 'history' ? meta.data?.batches : view === 'groups' ? groups : data?.managers;
+  const loading = meta.loading || (group ? detail.loading : view === 'alerts' ? alerts.loading : summary.loading);
+  const failure = meta.error || (group ? detail.error : view === 'alerts' ? alerts.error : summary.error);
+  const exportRows = group ? detail.data?.products : view === 'history' ? meta.data?.batches : view === 'alerts' ? alerts.data?.items : view === 'groups' ? groups : data?.managers;
   const exportReady = !loading && !failure && Boolean(exportRows?.length);
   useEffect(() => { onExportReady?.(exportReady); }, [exportReady, onExportReady]);
   useImperativeHandle(ref, () => ({
@@ -299,19 +337,22 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
       try {
         const XLSX = await import('xlsx');
         const incomeFields = [['totalRevenue', '集团信息化收入'], ['lineRevenue', '专线收入'], ['lineShare', '专线占比'], ['monthEndLineCount', '月底在用专线数'], ['arpu', '专线ARPU'], ['previousRevenue', '上月收入'], ['change', '变化金额'], ['changeRate', '环比']];
+        const alertRows = view === 'alerts' && !group;
         const fields = group
           ? [['productId', '产品大类ID'], ['productName', '产品名称'], ['category', '收入分类'], ['revenue', '本月收入'], ...incomeFields.slice(5)]
+          : alertRows
+            ? [['groupCode', '集团编码'], ['groupName', '集团名称'], ['managerName', '客户经理'], ['kindText', '异动'], ['lineRevenue', '本月专线收入'], ['previousLineRevenue', '上月专线收入'], ['beforeLineRevenue', '前月专线收入'], ['change', '较上月'], ['changeRate', '环比'], ['billingLineCount', '整月正常在用专线'], ['monthEndLineCount', '月底在用专线']]
           : view === 'history'
             ? [['fileName', '文件名称'], ['months', '收入月份'], ['rowCount', '明细行数'], ['status', '批次状态'], ['activeMonths', '当前有效月份'], ['createdBy', '操作人'], ['createdAt', '导入时间']]
             : view === 'groups'
               ? [['groupCode', '集团编码'], ['groupName', '集团名称'], ['managerName', '客户经理'], ...incomeFields, ['supplementRevenue', '人工补录收入'], ['currentLineCount', '当前在用台账数']]
               : [['id', '客户经理工号'], ['name', '客户经理'], ['groupCount', '集团数'], ...incomeFields];
-        const rows = exportRows.map((row) => Object.fromEntries(fields.map(([key, label]) => [label, row[key] ?? null])));
+        const rows = exportRows.map((row) => Object.fromEntries(fields.map(([key, label]) => [label, key === 'kindText' ? row.kinds.map((item) => alertKinds[item].label).join('、') : row[key] ?? null])));
         const book = XLSX.utils.book_new();
         const sheet = XLSX.utils.json_to_sheet(rows);
         fields.forEach(([key], column) => {
           const format = ['lineShare', 'changeRate'].includes(key) ? '0.00%'
-            : ['totalRevenue', 'lineRevenue', 'arpu', 'supplementRevenue', 'previousRevenue', 'revenue', 'change'].includes(key) ? '#,##0.00' : null;
+            : ['totalRevenue', 'lineRevenue', 'arpu', 'supplementRevenue', 'previousRevenue', 'revenue', 'change', 'previousLineRevenue', 'beforeLineRevenue'].includes(key) ? '#,##0.00' : null;
           if (!format) return;
           rows.forEach((_, index) => {
             const cell = sheet[XLSX.utils.encode_cell({ r: index + 1, c: column })];
@@ -320,12 +361,12 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
         });
         sheet['!cols'] = fields.map(() => ({ wch: 22 }));
         XLSX.utils.book_append_sheet(book, sheet, '收入明细');
-        await saveWorkbook(XLSX, book, `集团收入-${month}-${group ? '产品' : view === 'groups' ? '集团' : view === 'history' ? '导入记录' : '客户经理'}.xlsx`);
+        await saveWorkbook(XLSX, book, `集团收入-${month}-${group ? '产品' : alertRows ? `收入异动-下降${threshold}%` : view === 'groups' ? '集团' : view === 'history' ? '导入记录' : '客户经理'}.xlsx`);
       } catch (failure) { setError(failure.message || '收入导出失败，请重试'); }
     }
   }));
   return <main className="revenue-page">
-    <div className="rev-toolbar"><div className="rev-breadcrumbs"><button onClick={() => { setGroup(null); setManager(null); setView('managers'); }}>收入总览</button>{(manager !== null || group) && <><ChevronRight size={14} /><button onClick={() => { setGroup(null); setView('groups'); }}>{managers.find((item) => item.id === manager)?.name || '集团列表'}</button></>}{group && <><ChevronRight size={14} /><span>集团详情</span></>}</div>
+    <div className="rev-toolbar"><div className="rev-breadcrumbs"><button onClick={() => { setGroup(null); setManager(null); setView('managers'); }}>收入总览</button>{(manager !== null || group) && <><ChevronRight size={14} /><button onClick={() => { setGroup(null); if (view !== 'alerts') setView('groups'); }}>{managers.find((item) => item.id === manager)?.name || (view === 'alerts' ? '收入异动' : '集团列表')}</button></>}{group && <><ChevronRight size={14} /><span>集团详情</span></>}</div>
       <div className="rev-toolbar-actions"><label className="rev-month">收入月份<select aria-label="收入月份" disabled={!meta.data?.months.length} value={month} onChange={(event) => { setMonth(event.target.value); setMessage(''); }}><option value="" disabled>暂无收入月份</option>{meta.data?.months.map((item) => <option key={item}>{item}</option>)}</select></label><button title="核对设置" aria-label="核对设置" onClick={() => setSettingsOpen(!settingsOpen)}><Settings2 size={16} /></button></div>
     </div>
     <div className="rev-context"><span>信息化收入 · 原表金额单位</span><span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'} · 报表收入：全部产品</span></div>
@@ -335,7 +376,7 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
     {importing && <ImportPanel onClose={() => setImporting(false)} onDone={(result) => { setImporting(false); setMessage(`导入完成：${result.months.join('、')}。报表明细已保存，展示范围以当前客户经理筛选为准。导入前已自动备份，导错了可以在“设置 → 数据备份”中选择“集团收入”回退。${result.invalidatedServices ? `${result.invalidatedServices} 项延伸服务需复核。` : ''}`); setMonth([...result.months].sort().at(-1)); setGroup(null); refresh(); }} />}
     {failure && <Notice error>{failure}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
     {loading ? <Loader /> : !meta.data?.months.length ? <section className="rev-empty"><FileSpreadsheet size={42} strokeWidth={1.3} /><h2>暂无集团收入</h2><p>7、8、9 月报表导入后将在这里展示。</p></section> : group ? detail.data && <GroupDetail onOpenGroup={onOpenGroup} data={detail.data} month={month} onOpenLine={onOpenLine} onRefresh={refresh} /> : <>
-      <div className="rev-view-controls"><div className="rev-segment" role="group" aria-label="收入视图"><button aria-pressed={view === 'managers'} onClick={() => { setView('managers'); setManager(null); }}><UsersRound size={16} />客户经理</button><button aria-pressed={view === 'groups'} onClick={() => { setView('groups'); setManager(null); }}><Building2 size={16} />集团</button><button aria-pressed={view === 'history'} onClick={() => setView('history')}><History size={16} />收入导入记录</button></div>{view !== 'history' && <ManagerPicker options={managers} selected={selected || []} onChange={(values) => { setSelected(values); setManager(null); }} />}</div>
+      <div className="rev-view-controls"><div className="rev-segment" role="group" aria-label="收入视图"><button aria-pressed={view === 'managers'} onClick={() => { setView('managers'); setManager(null); }}><UsersRound size={16} />客户经理</button><button aria-pressed={view === 'groups'} onClick={() => { setView('groups'); setManager(null); }}><Building2 size={16} />集团</button><button aria-pressed={view === 'alerts'} onClick={() => { setView('alerts'); setManager(null); }}><TrendingDown size={16} />收入异动</button><button aria-pressed={view === 'history'} onClick={() => setView('history')}><History size={16} />收入导入记录</button></div>{view !== 'history' && <ManagerPicker options={managers} selected={selected || []} onChange={(values) => { setSelected(values); setManager(null); }} />}</div>
       {view !== 'history' && <div className="rev-manager-scope" role="status" aria-label="客户经理筛选范围">
         <span>{scopedManagerIds.length ? scopedManagers.length ? `当前范围：${manager !== null ? scopedManagers[0].name : `已选 ${scopedManagers.length} 位客户经理`}，未选经理的集团未显示` : '当前范围：所选客户经理在收入报表中无匹配记录' : '当前范围：全部客户经理'}</span>
         <div className="rev-scope-actions" role="group" aria-label="客户经理快捷筛选">
@@ -347,7 +388,7 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
         { key: 'fileName', label: '文件名称' }, { key: 'months', label: '收入月份' }, { key: 'rowCount', label: '明细行数', numeric: true },
         { key: 'status', label: '状态', render: (row) => row.status === 'preview' ? '预览（未计入）' : row.activeMonths ? '已导入' : '历史版本' },
         { key: 'activeMonths', label: '当前有效月份' }, { key: 'createdBy', label: '操作人' }, { key: 'createdAt', label: '时间', render: (row) => date(row.createdAt) }
-      ]} /></section> : data && <>
+      ]} /></section> : view === 'alerts' ? alerts.data && <AlertsView data={alerts.data} threshold={threshold} onThreshold={setThreshold} onOpen={setGroup} onOpenGroup={onOpenGroup} /> : data && <>
         <Metrics data={data.summary} /><Trend rows={data.trend} />
         <section className="rev-section"><div className="rev-section-heading"><h3>{view === 'managers' ? '客户经理收入' : `${managers.find((item) => item.id === manager)?.name || '全部'}集团`} <span>{view === 'managers' ? data.managers.length : groups.length}</span></h3></div>
           {view === 'groups' && <div className="rev-group-filters"><label className="rev-search"><Search size={16} /><input aria-label="搜索集团" placeholder="集团名称或集团编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label><select aria-label="集团状态筛选" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">全部集团</option><option value="decline">收入下降</option><option value="unmatched">台账未匹配</option><option value="review">补录待复核</option></select></div>}
