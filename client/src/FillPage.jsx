@@ -21,6 +21,8 @@ const fieldTypes = { actual_monthly_fee: 'number', contract_start_date: 'date', 
 const day = (value) => (value ? String(value).slice(0, 10) : '—');
 const text = (value) => (value === null || value === undefined ? '' : String(value));
 
+const lacksContract = (line) => !text(line.contract_no) || !text(line.contract_end_date);
+
 // One line: its facts, and the fields this link may fill in.
 function LineCard({ line, fields, token, onSaved }) {
   const [open, setOpen] = useState(false);
@@ -413,7 +415,10 @@ function LinkDown({ status, message }) {
 export default function FillPage({ token }) {
   const [state, setState] = useState({ loading: true, data: null, error: '' });
   const [tab, setTab] = useState(null);
+  // A line completed under the filter stays in view until the filter is set again.
+  const [justSaved, setJustSaved] = useState(() => new Set());
   const [keyword, setKeyword] = useState('');
+  const [onlyNoContract, setOnlyNoContract] = useState(false);
 
   useEffect(() => {
     document.title = '专线填报';
@@ -425,15 +430,19 @@ export default function FillPage({ token }) {
   const data = state.data;
   const lines = useMemo(() => {
     const word = keyword.trim().toLowerCase();
-    return (data?.lines || []).filter((line) => !word || `${line.group_name} ${line.group_code} ${line.group_product_code} ${line.product_name} ${line.group_user_name || ''}`.toLowerCase().includes(word));
-  }, [data, keyword]);
+    return (data?.lines || []).filter((line) => (!onlyNoContract || lacksContract(line) || justSaved.has(line.id)) && (!word || `${line.group_name} ${line.group_code} ${line.group_product_code} ${line.product_name} ${line.group_user_name || ''}`.toLowerCase().includes(word)));
+  }, [data, keyword, onlyNoContract, justSaved]);
 
   if (state.loading) return <main className="fill-page"><p className="fill-state">正在打开…</p></main>;
   if (!data) {
     return <LinkDown status={state.status} message={state.error} />;
   }
 
-  const replaceLine = (line) => setState((current) => ({ ...current, data: { ...current.data, lines: current.data.lines.map((item) => (item.id === line.id ? line : item)) } }));
+  const replaceLine = (line) => {
+    setJustSaved((current) => new Set(current).add(line.id));
+    setState((current) => ({ ...current, data: { ...current.data, lines: current.data.lines.map((item) => (item.id === line.id ? line : item)) } }));
+  };
+  const noContract = data.lines.filter(lacksContract).length;
   const replaceForecast = (forecast) => setState((current) => ({ ...current, data: { ...current.data, forecasts: current.data.forecasts.map((item) => (item.id === forecast.id ? forecast : item)) } }));
   // A project filled in stays on the page until it is reopened, so the person sees it saved.
   const replaceExtension = (row) => setState((current) => ({ ...current, data: { ...current.data, extensions: current.data.extensions.map((item) => (item.id === row.id ? row : item)) } }));
@@ -465,10 +474,15 @@ export default function FillPage({ token }) {
           {data.lines.length > 5 && (
             <label className="fill-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索专线" placeholder="集团名称、集团编码或集团产品编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
           )}
+          {noContract > 0 && (
+            <label className="fill-check">
+              <input type="checkbox" checked={onlyNoContract} onChange={(event) => { setOnlyNoContract(event.target.checked); setJustSaved(new Set()); }} /> 只看缺合同信息的专线（{noContract} 条）
+            </label>
+          )}
           <ul className="fill-list">
             {lines.map((line) => <LineCard key={line.id} line={line} fields={data.fillFields} token={token} onSaved={replaceLine} />)}
           </ul>
-          {!lines.length && <p className="fill-empty">{data.lines.length ? '没有符合搜索的专线' : '你名下目前没有在用专线'}</p>}
+          {!lines.length && <p className="fill-empty">{data.lines.length ? '没有符合条件的专线' : '你名下目前没有在用专线'}</p>}
         </section>
       )}
 

@@ -121,7 +121,7 @@ function ChangeLog({ logs, error, loading }) {
         <div className="log-item" key={log.id}>
           <div>
             <strong>{fieldLabels[log.field_name] || log.field_name}</strong>
-            <span>{{ batch: '批量编辑', share: '链接填报', system: '跟随报表' }[log.change_source] || '手动编辑'} · {log.changed_by || 'admin'}</span>
+            <span>{{ batch: '批量编辑', share: '链接填报', system: '跟随报表', contract: '合同匹配' }[log.change_source] || '手动编辑'} · {log.changed_by || 'admin'}</span>
           </div>
           <p>
             <em>{log.old_value || '空'}</em>

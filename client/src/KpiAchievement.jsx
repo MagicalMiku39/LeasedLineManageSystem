@@ -5,6 +5,7 @@ import { InlineError } from './components/Feedback.jsx';
 import KpiArchive from './KpiArchive.jsx';
 import KpiForecastEdit from './KpiForecastEdit.jsx';
 import KpiProgress from './KpiProgress.jsx';
+import { KpiCarryOver, KpiYearSettle, KpiYearSwitch } from './KpiYearEnd.jsx';
 import { confidenceName, confidenceOrder, forecastState, gapSteps, kpiManagerRows } from './kpiRows.js';
 import { dataFreshness } from './ledgerChanges.js';
 import { saveWorkbook } from './saveFile.js';
@@ -16,7 +17,7 @@ const emptyForm = { kind: 'added', group_code: '', group_name: '', manager_name:
 const kindLabels = { added: '新增', cancelled: '销户' };
 // A month choice is kept as "year-month"; next year's months are its reserve.
 const monthKey = (item) => `${item.year}-${item.month}`;
-const monthLabel = (item, year) => (item.year === year ? `${item.month}月` : `${item.year}年${item.month}月（明年储备）`);
+const monthLabel = (item, thisYear) => (item.year === thisYear ? `${item.month}月` : `${item.year}年${item.month}月（明年储备）`);
 // How an archived forecast ended, in a few words.
 const archiveShort = { done: '已完结', dropped: '未完结' };
 
@@ -116,6 +117,8 @@ const listStates = [
 
 export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup, prefill }) {
   const [data, setData] = useState(null);
+  // The year chosen on the page; null follows the calendar.
+  const [chosenYear, setChosenYear] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -138,7 +141,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    requestJson(`/kpi?${new URLSearchParams({ kpiMode: kpiMode ? '1' : '0' })}`, { signal: controller.signal })
+    requestJson(`/kpi?${new URLSearchParams({ kpiMode: kpiMode ? '1' : '0', ...(chosenYear ? { year: chosenYear } : {}) })}`, { signal: controller.signal })
       .then((value) => {
         setData(value);
         setLoading(false);
@@ -149,14 +152,21 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
         setLoading(false);
       });
     return () => controller.abort();
-  }, [kpiMode, refreshToken, revision]);
+  }, [kpiMode, refreshToken, revision, chosenYear]);
+
+  // A finished year shows its result; next year is there to be set up ahead.
+  const past = data?.phase === 'past';
+  const ahead = data?.phase === 'next';
 
   // The year's average ARPU counts the ten KPI products whatever the KPI switch.
-  const year = data?.year;
+  const year = ahead ? null : data?.year;
   useEffect(() => {
-    if (!year) return undefined;
+    if (!year) {
+      setYearArpu({ data: null, loading: false, error: '' });
+      return undefined;
+    }
     const controller = new AbortController();
-    setYearArpu((current) => ({ ...current, loading: true, error: '' }));
+    setYearArpu((current) => ({ data: current.data?.year === year ? current.data : null, loading: true, error: '' }));
     requestJson(`/revenue/year-arpu?${new URLSearchParams({ year })}`, { signal: controller.signal })
       .then((value) => setYearArpu({ data: value, loading: false, error: '' }))
       .catch((err) => { if (!isAbort(err)) setYearArpu({ data: null, loading: false, error: `年度 ARPU 读取失败：${err.message}` }); });
@@ -165,8 +175,16 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
   const managerArpu = useMemo(() => new Map((yearArpu.data?.managers || []).map((row) => [row.name, row])), [yearArpu.data]);
 
   const reload = () => setRevision((value) => value + 1);
+  function chooseYear(next) {
+    setTargetDraft(null);
+    setTargetError('');
+    setFormError('');
+    setForm((current) => ({ ...current, month: '' }));
+    setChosenYear(next === data?.thisYear ? null : next);
+  }
   const forecasts = data?.forecasts || [];
-  const managerRows = useMemo(() => kpiManagerRows(data?.managers || [], forecasts, scope), [data, forecasts, scope]);
+  // What a finished year left open can no longer add to its result.
+  const managerRows = useMemo(() => kpiManagerRows(data?.managers || [], past ? [] : forecasts, scope), [data, past, forecasts, scope]);
   const scopeTotal = useMemo(() => managerRows.reduce((sum, row) => ({
     added: sum.added + row.added,
     cancelled: sum.cancelled + row.cancelled,
@@ -187,6 +205,10 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
   const usedPrefill = useRef(null);
   useEffect(() => {
     if (!prefill?.groupCode || usedPrefill.current === prefill || !data) return;
+    if (data.phase !== 'current') {
+      setChosenYear(null);
+      return;
+    }
     usedPrefill.current = prefill;
     setForm({ ...emptyForm, group_code: prefill.groupCode });
     formElement.current?.scrollIntoView({ block: 'center' });
@@ -213,7 +235,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet(managerRows.map((row) => ({
           客户经理: row.manager_name, 新增: row.added, 销户: row.cancelled, 净增: row.net,
-          预计新增: row.forecastAdded, 预计销户: row.forecastCancelled, 预计净增: row.expectedNet,
+          ...(past ? {} : { 预计新增: row.forecastAdded, 预计销户: row.forecastCancelled, 预计净增: row.expectedNet }),
           年度平均专线ARPU: managerArpu.get(row.manager_name)?.arpu ?? null
         }))), '客户经理净增');
         XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([...forecasts, ...(data.reserve || []), ...(data.archived || [])].map((row) => ({
@@ -286,7 +308,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
     setTargetError('');
     setTargetSaving(true);
     try {
-      await requestJson('/kpi/target', jsonBody('PUT', { target: Number(targetDraft) }));
+      await requestJson('/kpi/target', jsonBody('PUT', { target: Number(targetDraft), year: data.year }));
       setTargetDraft(null);
       reload();
     } catch (err) {
@@ -307,7 +329,9 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
     return parts.length ? parts.join(' · ') : '暂无';
   };
   const kindLabel = kindLabels[form.kind];
-  const currentMonth = data?.currentMonth ?? Number(beijingMonth().slice(5, 7));
+  const currentMonth = past ? 12 : data?.currentMonth ?? Number(beijingMonth().slice(5, 7));
+  const formMonths = (data?.months || []).filter((item) => !ahead || item.year === data.year);
+  const leftover = (data?.leftover || []).filter((item) => item.year !== data.year);
   const reserve = data?.reserve || [];
   // Narrowing the list while filling in progress; the figures above always count every forecast.
   const [listSearch, setListSearch] = useState('');
@@ -404,7 +428,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
             }}
           >
             <option value="">改到…</option>
-            {data.months.map((item) => <option key={monthKey(item)} value={monthKey(item)}>{monthLabel(item, data.year)}</option>)}
+            {data.months.map((item) => <option key={monthKey(item)} value={monthKey(item)}>{monthLabel(item, data.thisYear)}</option>)}
           </select>
         )}
       </td>
@@ -462,8 +486,16 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
             {data ? `${data.year} 年度目标净增 ${target} 条 · ${dataFreshness(data.lastImportAt)}` : ''}
           </p>
         </div>
+        {data && <KpiYearSwitch years={data.years} thisYear={data.thisYear} value={chosenYear ?? data.thisYear} onChange={chooseYear} />}
       </section>
       <InlineError message={error} onRetry={reload} />
+      {!loading && leftover.map((item) => (
+        <p key={item.year} className="kpi-leftover" role="status">
+          <span className="status-pill kpi-overdue-pill">{item.year} 年遗留 {item.forecasts} 项</span>
+          预计新增 {item.added} 条、预计销户 {item.cancelled} 条没有落地，不计入 {data.year} 年{item.suggestions > 0 ? `；其中 ${item.suggestions} 条导入后可能已落地，待确认` : ''}。
+          <button type="button" onClick={() => chooseYear(item.year)}>去处理</button>
+        </p>
+      ))}
 
       <div className="kpi-columns">
         <section className="kpi-panel" aria-label="年度净增">
@@ -473,12 +505,14 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               <div className="kpi-metric">
                 <span className="kpi-target-label">
                   年度目标
-                  <button type="button" className="text-button" disabled={!data || loading} title="修改本年度目标" onClick={() => { setTargetError(''); setTargetDraft(String(target)); }}>
-                    <Pencil size={13} /> 修改
-                  </button>
+                  {!data?.settled && (
+                    <button type="button" className="text-button" disabled={!data || loading} title={`修改 ${data?.year ?? '本'} 年度目标`} onClick={() => { setTargetError(''); setTargetDraft(String(target)); }}>
+                      <Pencil size={13} /> 修改
+                    </button>
+                  )}
                 </span>
                 <strong>{show(target)}</strong>
-                {data && target !== data.defaultTarget && <small>默认 {data.defaultTarget}</small>}
+                {data && !loading && (data.targetSet ? target !== data.defaultTarget && <small>默认 {data.defaultTarget}</small> : <small>尚未设置，按默认值</small>)}
               </div>
             ) : (
               <form className="kpi-metric kpi-target-form" onSubmit={saveTarget}>
@@ -504,10 +538,10 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               <PaceCompare pace={data.pace} value={actual.net} target={target} />
             </div>
           )}
-          {data && <YearArpu year={data.year} state={yearArpu} onRetry={() => setYearArpuRetry((value) => value + 1)} />}
+          {data && !ahead && <YearArpu year={data.year} state={yearArpu} onRetry={() => setYearArpuRetry((value) => value + 1)} />}
         </section>
 
-        <section className="kpi-panel" aria-label="预计达成">
+        {past ? <KpiYearSettle key={data.year} data={data} disabled={loading} onChanged={reload} /> : <section className="kpi-panel" aria-label="预计达成">
           <h3>预计达成</h3>
           <div className="kpi-metrics">
             <Metric label="当前净增" value={show(signedNumber(actual?.net))} className={actual ? netClass(actual.net) : undefined} />
@@ -553,14 +587,14 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               </div>
             </div>
           )}
-        </section>
+        </section>}
       </div>
 
-      {data?.monthly && !loading && (
+      {data?.monthly && !loading && !ahead && (
         <section className="kpi-panel kpi-wide" aria-label="年度走势">
           <div className="kpi-trend">
             <h3>年度走势</h3>
-            <KpiTrendChart monthly={data.monthly} currentMonth={currentMonth} target={target} forecastByMonth={forecast.byMonth} />
+            <KpiTrendChart monthly={data.monthly} currentMonth={currentMonth} target={target} forecastByMonth={past ? {} : forecast.byMonth} />
             <details className="chart-table">
               <summary>查看每月数字</summary>
               <div className="table-scroll">
@@ -608,9 +642,9 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                 <th className="num">销户</th>
                 <th className="num">净增</th>
                 <th className="kpi-polarity-head"><span className="kpi-polarity-key"><i className="kpi-key-cancelled" />销户 · 新增<i className="kpi-key-added" /></span></th>
-                <th className="num">预计新增</th>
-                <th className="num">预计销户</th>
-                <th className="num">预计净增</th>
+                {!past && <th className="num">预计新增</th>}
+                {!past && <th className="num">预计销户</th>}
+                {!past && <th className="num">预计净增</th>}
                 <th className="num" title="本年度已导入收入报表月份的专线收入 ÷ 各月月底存量专线（KPI 十类产品）">年度 ARPU（元）</th>
               </tr>
             </thead>
@@ -622,15 +656,15 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                   <td className="num kpi-cancelled">{row.cancelled}</td>
                   <td className={`num ${netClass(row.net)}`}><strong>{signedNumber(row.net)}</strong></td>
                   <td className="kpi-polarity-cell"><PolarityBar added={row.added} cancelled={row.cancelled} max={polarityMax} /></td>
-                  <td className="num">{row.forecastAdded}</td>
-                  <td className="num">{row.forecastCancelled}</td>
-                  <td className={`num ${netClass(row.expectedNet)}`}>{signedNumber(row.expectedNet)}</td>
+                  {!past && <td className="num">{row.forecastAdded}</td>}
+                  {!past && <td className="num">{row.forecastCancelled}</td>}
+                  {!past && <td className={`num ${netClass(row.expectedNet)}`}>{signedNumber(row.expectedNet)}</td>}
                   <td className="num">{yearArpu.data?.monthCount ? displayMoney(managerArpu.get(row.manager_name)?.arpu) : '—'}</td>
                 </tr>
               ))}
               {(loading || !data || managerRows.length === 0) && (
                 <tr className="state-row">
-                  <td colSpan="9" className="empty">{loading ? '正在统计…' : error ? '加载失败，请重试' : '本年度暂无新增或销户'}</td>
+                  <td colSpan={past ? 6 : 9} className="empty">{loading ? '正在统计…' : error ? '加载失败，请重试' : '本年度暂无新增或销户'}</td>
                 </tr>
               )}
             </tbody>
@@ -642,9 +676,9 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
                   <td className="num">{scopeTotal.cancelled}</td>
                   <td className={`num ${netClass(scopeTotal.net)}`}>{signedNumber(scopeTotal.net)}</td>
                   <td />
-                  <td className="num">{scopeTotal.forecastAdded}</td>
-                  <td className="num">{scopeTotal.forecastCancelled}</td>
-                  <td className={`num ${netClass(scopeTotal.expectedNet)}`}>{signedNumber(scopeTotal.expectedNet)}</td>
+                  {!past && <td className="num">{scopeTotal.forecastAdded}</td>}
+                  {!past && <td className="num">{scopeTotal.forecastCancelled}</td>}
+                  {!past && <td className={`num ${netClass(scopeTotal.expectedNet)}`}>{signedNumber(scopeTotal.expectedNet)}</td>}
                   <td className="num">{displayMoney(scopeArpu)}</td>
                 </tr>
               </tfoot>
@@ -655,7 +689,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
 
       <section className="kpi-panel kpi-wide" aria-label="预计任务">
         <h3>预计任务</h3>
-        <form className="kpi-form" ref={formElement} onSubmit={addForecast}>
+        {!past && <form className="kpi-form" ref={formElement} onSubmit={addForecast}>
           <h4>填写预计新增或销户</h4>
           <div className="scope-actions kpi-kind" role="group" aria-label="预计类别">
             {Object.entries(kindLabels).map(([kind, label]) => (
@@ -723,7 +757,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
             预计{kindLabel}月份
             <select value={form.month} onChange={(event) => updateForm('month', event.target.value)} required>
               <option value="">选择月份</option>
-              {(data?.months || []).map((item) => <option key={monthKey(item)} value={monthKey(item)}>{monthLabel(item, data.year)}</option>)}
+              {formMonths.map((item) => <option key={monthKey(item)} value={monthKey(item)}>{ahead ? `${item.month}月` : monthLabel(item, data.thisYear)}</option>)}
             </select>
           </label>
           <label>
@@ -741,7 +775,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               <Plus size={16} /> {saving ? '保存中…' : `添加预计${kindLabel}`}
             </button>
           </div>
-        </form>
+        </form>}
 
         {overdue?.forecasts > 0 && (
           <p className="kpi-overdue-note" role="status">
@@ -770,6 +804,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
             )}
           </div>
         )}
+        {past && !loading && <KpiCarryOver rows={shownForecasts.filter((row) => row.remaining > 0)} months={data.months} disabled={busyId !== null} onChanged={reload} />}
         <div className="table-scroll kpi-table-scroll">
           <table className="data-table kpi-table">
             {forecastHead}
@@ -777,7 +812,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
               {!loading && shownForecasts.map(forecastRow)}
               {(loading || shownForecasts.length === 0) && (
                 <tr className="state-row">
-                  <td colSpan="10" className="empty">{loading ? '正在加载…' : forecasts.length === 0 ? '暂无预计新增或销户，可在上方填写' : '没有符合筛选条件的预计任务'}</td>
+                  <td colSpan="10" className="empty">{loading ? '正在加载…' : forecasts.length === 0 ? (past ? `${data.year} 年没有未处理的预计任务` : '暂无预计新增或销户，可在上方填写') : '没有符合筛选条件的预计任务'}</td>
                 </tr>
               )}
             </tbody>
@@ -850,7 +885,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
           row={editing}
           months={data?.months || []}
           productTypes={data?.productTypes || []}
-          currentYear={data?.year}
+          currentYear={data?.thisYear}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); reload(); }}
         />

@@ -958,7 +958,6 @@ test('status changes are sorted into 转正常, 转复机, 转销户, 转停机 
 
 test('a database that ran the v2.1.4beta branch keeps its old tables aside and imports work', async () => {
   const { createStrategicRouter } = await import('../server/lib/strategic.js');
-  const { default: express } = await import('express');
   const old = new DatabaseSync(':memory:');
   old.exec('PRAGMA foreign_keys = ON;');
   // The beta's own tables, under the name the release uses too.
@@ -1232,6 +1231,116 @@ test('KPI forecasts carry a confidence level, open months, overdue marks, next y
   assert.deepEqual(notes, [`预计月份：${thisYear}年12月 → ${thisYear + 1}年2月`, '把握度：在谈 → 已签约']);
 
   db.exec("DELETE FROM kpi_forecast WHERE group_code IN ('CONF', 'CONF2')");
+});
+
+test('KPI across years: next year set up ahead, a past year still shown, its open forecasts carried over and its result settled', async () => {
+  const rules = await import('../server/lib/ledger-rules.js');
+  const { createMonthlyReport } = await import('../server/lib/monthly-report.js');
+  // A clock of its own: December 2041, then January 2042.
+  let now = { year: 2041, month: 12, day: 22, dayOfYear: 356, daysInYear: 365 };
+  const router = createKpiRouter({
+    db, leasedLineSource: serverModule.leasedLineSource, currentUser: () => ({ username: 'tester' }),
+    currentPeriod: () => ({ year: now.year }), addedStatuses: rules.addedStatuses, cancelledStatuses: rules.cancelledStatuses,
+    productTypes: rules.kpiProductNames, today: () => now
+  });
+  const app = express();
+  app.use(express.json());
+  app.use('/kpi', router);
+  const listener = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => listener.once('listening', resolve));
+  const call = async (path, method = 'GET', body) => {
+    const response = await fetch(`http://127.0.0.1:${listener.address().port}/kpi${path}`, {
+      method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body)
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, status_time, updated_at)
+    VALUES ('YR1', '跨年集团', ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const line = (code, status, manager, start, statusTime = null, product = '互联网专线') => insert.run(code, product, status, status, manager, start, statusTime, nowIso());
+  try {
+    line('YRL1', '正常在用', '跨年甲', '2041-03-05');
+    line('YRL2', '正常在用', '跨年甲', '2041-12-31');
+    line('YRL3', '正式销户', '跨年乙', '2039-05-01', '2041-06-10');
+    line('YRL4', '正常在用', '跨年乙', '2041-04-01', null, '非KPI产品');
+
+    // December: next year's target can be set, this year is not over.
+    let view = (await call('')).body;
+    assert.deepEqual([view.year, view.phase, view.targetSet, view.actual.net], [2041, 'current', false, 1]);
+    assert.deepEqual([view.years[0], view.years.at(-1)], [2026, 2042]);
+    assert.equal((await call('/target', 'PUT', { target: 300, year: 2042 })).status, 200);
+    assert.equal((await call('/target', 'PUT', { target: 300, year: 2043 })).status, 400);
+    view = (await call('?year=2042')).body;
+    assert.deepEqual([view.phase, view.target, view.targetSet, view.actual.net, view.pace, view.reserve.length], ['next', 300, true, 0, null, 0]);
+    assert.equal((await call('')).body.target, 230, "this year's target is untouched");
+    assert.equal((await call('?year=2043')).status, 400);
+    assert.equal((await call('?year=abc')).status, 400);
+    assert.equal((await call('/years/2041/settle', 'POST')).status, 400, 'a year still running is not settled');
+    const forecast = async (count, kind = 'added') => (await call('/forecasts', 'POST', { group_code: 'YR1', product_type: '互联网专线', line_count: count, month: 12, kind, confidence: 'certain' })).body.id;
+    const [first, second, dropped] = [await forecast(3), await forecast(1, 'cancelled'), await forecast(5)];
+    await call(`/forecasts/${first}/progress`, 'POST', { note: '开通一条', landed_count: 1 });
+    await call(`/forecasts/${dropped}/archive`, 'POST', { status: 'dropped', reason: '客户无需求' });
+
+    // January: the new year starts from its own target, and last year's open forecasts are pointed out.
+    now = { year: 2042, month: 1, day: 5, dayOfYear: 5, daysInYear: 365 };
+    view = (await call('')).body;
+    assert.deepEqual([view.year, view.target, view.actual.net, view.forecasts.length, view.archived.length], [2042, 300, 0, 0, 0]);
+    assert.deepEqual(view.leftover.find((item) => item.year === 2041), { year: 2041, forecasts: 2, added: 2, cancelled: 1, suggestions: 0 });
+    let last = (await call('?year=2041')).body;
+    assert.deepEqual([last.phase, last.target, last.actual, last.pace, last.currentMonth], ['past', 230, { added: 2, cancelled: 1, net: 1 }, null, null]);
+    assert.deepEqual([last.forecasts.length, last.archived.length, last.settled], [2, 1, null]);
+
+    // A December line that only arrives in January is still offered against last year's forecast.
+    const before = router.countSuggestions();
+    line('YRL5', '正常在用', '跨年甲', '2041-12-30');
+    const arrived = db.prepare("SELECT id FROM leased_line WHERE group_product_code = 'YRL5'").get().id;
+    db.prepare("INSERT INTO ledger_change (batch_id, line_id, change_type, created_at) VALUES ('yr', ?, 'added', ?)").run(arrived, new Date(Date.now() + 1000).toISOString());
+    assert.equal(router.countSuggestions(), before + 1);
+    assert.equal((await call('')).body.leftover.find((item) => item.year === 2041).suggestions, 1);
+
+    // Carried over together: all or none, each with a note.
+    assert.equal((await call('/forecasts/carry-over', 'POST', { ids: [], year: 2042, month: 1 })).status, 400);
+    assert.equal((await call('/forecasts/carry-over', 'POST', { ids: [first], year: 2041, month: 12 })).status, 400, 'not to a month gone by');
+    assert.equal((await call('/forecasts/carry-over', 'POST', { ids: [first, dropped], year: 2042, month: 2 })).status, 409);
+    assert.equal((await call('?year=2041')).body.forecasts.length, 2, 'nothing moved when one could not');
+    assert.deepEqual((await call('/forecasts/carry-over', 'POST', { ids: [first, second], year: 2042, month: 2 })).body, { moved: 2 });
+    view = (await call('')).body;
+    assert.deepEqual(view.forecasts.map((row) => [row.month, row.remaining, row.overdue, row.latest_note]), [
+      [2, 2, false, '预计月份：2041年12月 → 2042年2月（批量顺延）'], [2, 1, false, '预计月份：2041年12月 → 2042年2月（批量顺延）']
+    ]);
+    assert.equal(view.leftover.some((item) => item.year === 2041), false);
+
+    // Settled: later changes to the ledger no longer move the result, and are shown beside it.
+    assert.equal((await call('/years/2041/settle', 'POST')).status, 201);
+    assert.equal((await call('/years/2041/settle', 'POST')).status, 409);
+    assert.equal((await call('/target', 'PUT', { target: 10, year: 2041 })).status, 409);
+    db.exec("UPDATE leased_line SET manager_name = '跨年丙' WHERE group_product_code = 'YRL1'; DELETE FROM leased_line WHERE group_product_code = 'YRL2'");
+    last = (await call('?year=2041')).body;
+    assert.deepEqual(last.actual, { added: 3, cancelled: 1, net: 2 });
+    assert.deepEqual([last.settled.by, last.settled.live], ['tester', { added: 2, cancelled: 1, net: 1 }]);
+    assert.deepEqual(last.managers.map((row) => [row.manager_name, row.net]).sort(), [['跨年乙', -1], ['跨年甲', 3]].sort());
+    assert.deepEqual([last.monthly[2].added, last.monthly[11].added], [1, 2]);
+    assert.deepEqual((await call('?year=2041&kpiMode=0')).body.actual, { added: 4, cancelled: 1, net: 3 }, 'all products are settled too');
+
+    // December's report gives the settled year; earlier months still follow the ledger.
+    const report = createMonthlyReport({
+      db, leasedLineSource: serverModule.leasedLineSource, kpi: router, now: () => new Date('2042-01-06T04:00:00Z'),
+      revenue: { arpu: () => ({ managers: new Map() }), yearArpu: () => ({ year: 2041, monthCount: 0, managers: [], missingMonths: [] }), months: () => [] },
+      strategic: { summary: () => ({ total: 0 }) }
+    });
+    const december = report.collect('2041-12');
+    assert.deepEqual([december.scale.yearToDate, december.kpi.gap], [{ added: 3, cancelled: 1, net: 2 }, 228]);
+    assert.deepEqual(december.managers.map((row) => [row.name, row.yearNet]), [['跨年甲', 3], ['跨年乙', -1]]);
+    assert.equal(report.collect('2041-11').scale.yearToDate.added, 1);
+
+    // Undone, the year follows the ledger again.
+    assert.equal((await call('/years/2041/settle', 'DELETE')).status, 200);
+    assert.equal((await call('/years/2041/settle', 'DELETE')).status, 404);
+    assert.deepEqual((await call('?year=2041')).body.actual, { added: 2, cancelled: 1, net: 1 });
+  } finally {
+    listener.close();
+    listener.closeAllConnections();
+    db.exec("DELETE FROM ledger_change WHERE batch_id = 'yr'; DELETE FROM leased_line WHERE group_code = 'YR1'; DELETE FROM kpi_forecast WHERE group_code = 'YR1'; DELETE FROM kpi_target WHERE year > 2040; DELETE FROM kpi_year_freeze WHERE year > 2040");
+  }
 });
 
 test('existing forecasts marked as landed count as fully landed after the upgrade', () => {
@@ -3184,6 +3293,256 @@ test('年度平均专线 ARPU is the months\' average 专线收入 over their av
   assert.deepEqual([empty.monthCount, empty.arpu, empty.averageLineRevenue, empty.averageLineCount], [0, null, null, null]);
 
   db.exec("DELETE FROM revenue_source_row; DELETE FROM revenue_batch_month; DELETE FROM revenue_batch; DELETE FROM leased_line WHERE group_code = 'YA1'");
+});
+
+test('合同台账: read from its own template, matched by hand, reminded by end date, renewed unless cancelled', async () => {
+  const { addMonths, contractColumns, contractProducts, createContractsRouter, extendedTerm, productOf, parseContractWorkbook, readDate } = await import('../server/lib/contracts.js');
+  assert.deepEqual([46189, '2026-6-16', '2026/06/16', '2026年6月16日', '20260616', '2026-06-16 00:00:00'].map((value) => readDate(value)), Array(6).fill('2026-06-16'));
+  assert.deepEqual([readDate(''), readDate('待定'), readDate('2026-02-30')], [null, undefined, undefined]);
+  assert.deepEqual([addMonths('2026-06-16', 24), addMonths('2026-01-31', 1)], ['2028-06-16', '2026-02-28']);
+
+  // The user's own example: two years, 1/1 to 1/1, go on as two more. The day-before style and month ends keep theirs.
+  const extend = (start_date, end_date, times, months) => extendedTerm({ start_date, end_date, months }, end_date, times);
+  assert.deepEqual(extend('2025-01-01', '2027-01-01', 1), { start: '2027-01-01', end: '2029-01-01' });
+  assert.deepEqual(extend('2025-01-01', '2026-12-31', 1), { start: '2027-01-01', end: '2028-12-31' });
+  assert.deepEqual(extend('2025-03-01', '2026-02-28', 2), { start: '2027-03-01', end: '2028-02-29' });
+  assert.deepEqual(extend('2026-01-01', '2026-01-11', 1), { start: '2026-01-11', end: '2026-01-21' });
+  assert.deepEqual(extend(undefined, '2026-01-31', 1, 12), { start: '2026-01-31', end: '2027-01-31' });
+  assert.equal(extend(undefined, '2026-01-31', 1), null);
+
+  // One cell may name several products; IDC is left out.
+  const split = (value) => { const { lines, ignored } = contractProducts(value); return [lines, ignored]; };
+  assert.deepEqual(split('传输专线+IDC'), [['传输专线'], ['IDC']]);
+  assert.deepEqual(split('互联网专线（2条）、传输专线*3，IDC机柜 / MPLS VPN专线'), [['互联网专线', '传输专线', 'MPLS VPN专线'], ['IDC机柜']]);
+  assert.deepEqual([split('idc'), split('OTN政企专网'), split(null)], [[[], ['idc']], [['OTN政企专网'], []], [[], []]]);
+  assert.deepEqual(productOf(['互联网', '传输专线'], '传输专线'), { name: '传输专线', exact: true });
+  assert.deepEqual(productOf(['互联网', '传输专线'], '互联网专线'), { name: '互联网', exact: false });
+  assert.equal(productOf(['传输专线'], '互联网专线'), null);
+  // Only the ten products count, however a contract words them; the many others are left out.
+  assert.deepEqual(split('云服务+短信、省内专线卫士，IMS语音专线/互联网电视'), [[], ['云服务', '短信', '省内专线卫士', 'IMS语音专线', '互联网电视']]);
+  assert.deepEqual(split('OTN专线+数据专线+跨国专线+SPN+专线')[0], ['OTN专线', '数据专线', '跨国专线', 'SPN', '专线']);
+  const { kpiProductNames } = await import('../server/lib/ledger-rules.js');
+  for (const name of kpiProductNames) {
+    assert.deepEqual(split(name), [[name], []]);
+    assert.deepEqual(productOf([name], name), { name, exact: true });
+  }
+  assert.deepEqual(productOf(['OTN专线', '互联网专线'], 'OTN政企专网'), { name: 'OTN专线', exact: false });
+  assert.deepEqual(productOf(['数据专线'], '传输专线'), { name: '数据专线', exact: false });
+  assert.deepEqual([productOf(['数据专线'], '互联网专线'), productOf(['互联网专线'], '省内专线卫士')], [null, null]);
+
+  const headers = contractColumns.map(([, label]) => label);
+  const sheet = (rows) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([headers, ...rows.map((row) => headers.map((label) => row[label] ?? null))]), 'Sheet1');
+    return XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  };
+  const base = { 集团名称: '合同测试集团', 集团编号: 32700099001, 产品名称: '互联网专线' };
+  const first = sheet([
+    { ...base, 合同序号: 'CT-1', 合同编号: 'HT001', '合同有效期/月': 24, 合同总金额: '468,000', 合同生效日期: 46189, 合同结束日期: 46920, 备注: '新签' },
+    { ...base, 合同序号: 'CT-2', 合同编号: 'HT002', '合同有效期/月': 12, 合同生效日期: '2025-07-01' },
+    { ...base, 合同序号: 'CT-3', 合同编号: 'HT003', 合同生效日期: '2026-05-01', 合同结束日期: '2026-01-01' },
+    { ...base, 合同序号: 'CT-1', 合同编号: 'HT004' },
+    { ...base },
+    { 合同序号: 'CT-6', 合同编号: 'HT006' },
+    { ...base, 合同序号: 'CT-7', 合同编号: 'HT007', 合同结束日期: '待定', 续签产品编码: '9900000000003' }
+  ]);
+  const parsed = parseContractWorkbook(first);
+  assert.deepEqual(parsed.rows.map((row) => [row.serial_no, row.group_code, row.total_amount ?? null, row.end_date ?? null, row.end_estimated ?? 0]), [
+    ['CT-1', '32700099001', 468000, '2028-06-16', 0], ['CT-2', '32700099001', null, '2026-07-01', 1], ['CT-7', '32700099001', null, null, 0]
+  ]);
+  assert.equal(parsed.rejected.length, 4);
+  assert.match(parsed.rejected[0], /第 4 行合同结束日期 2026-01-01 早于/);
+  assert.equal(parsed.issues.length, 2);
+  assert.throws(() => parseContractWorkbook(sheet([]).subarray(0, 0)), /无法读取|没有找到/);
+
+  const line = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status, manager_name, start_time, updated_at)
+    VALUES (?, ?, ?, '互联网专线', ?, ?, ?, ?, ?)`);
+  const add = (code, status = '正常在用', start = '2024-01-01 00:00:00', group = '32700099001') => line.run(group, group === '32700099001' ? '合同测试集团' : '另一集团', code, status, status, '合同经理', start, nowIso());
+  ['9900000000001', '9900000000002', '9900000000003'].forEach((code) => add(code));
+  db.exec("UPDATE leased_line SET start_time = '2026-06-20 00:00:00' WHERE group_product_code = '9900000000002'");
+  add('9900000000004', '正常在用', '2024-01-01 00:00:00', '32700099002');
+
+  const upload = async (buffer) => {
+    const form = new FormData();
+    form.append('file', new Blob([buffer]), '合同台账.xlsx');
+    return request('/api/contracts/preview', { method: 'POST', body: form });
+  };
+  const list = async () => (await request('/api/contracts')).json();
+  const put = (id, path, body) => request(`/api/contracts/${id}/${path}`, { method: 'PUT', body });
+  const fields = (code) => ({ ...db.prepare('SELECT contract_no, contract_start_date, contract_end_date FROM leased_line WHERE group_product_code = ?').get(code) });
+  try {
+    assert.equal((await request('/api/contracts', {}, false)).status, 401);
+    const preview = await (await upload(first)).json();
+    assert.deepEqual([preview.added, preview.updated, preview.rejected.count, preview.unknownGroups.count], [3, 0, 4, 0]);
+    assert.equal((await list()).rows.length, 0, 'a preview writes nothing');
+    const done = await (await request('/api/contracts/commit', { method: 'POST', body: { token: preview.token } })).json();
+    assert.deepEqual([done.added, done.updated, done.backupError, Boolean(done.backup)], [3, 0, '', true]);
+    assert.equal((await request('/api/contracts/commit', { method: 'POST', body: { token: preview.token } })).status, 409);
+    const byNumber = async () => Object.fromEntries((await list()).rows.map((row) => [row.contract_no, row]));
+    let all = await byNumber();
+    assert.ok(Object.values(all).every((row) => row.unmatched && row.managers[0] === '合同经理'));
+
+    // Candidates: the group's lines, the likelier first and saying why; a search reaches other groups.
+    const candidates = async (id, q = '') => (await (await request(`/api/contracts/${id}/candidates?${new URLSearchParams({ q })}`)).json()).lines;
+    let options = await candidates(all.HT001.id);
+    assert.deepEqual([options.length, options[0].group_product_code, options[0].reasons], [3, '9900000000002', ['开通时间接近', '产品一致']]);
+    assert.equal((await candidates(all.HT007.id))[0].reasons[0], '续签产品编码一致');
+    assert.deepEqual((await candidates(all.HT001.id, '9900000000004')).map((row) => row.group_name), ['另一集团']);
+
+    // “传输专线+IDC”: 传输专线 lines come first, each line says which product it is. IDC alone wants no line.
+    const mixed = await (await upload(sheet([
+      { ...base, 合同序号: 'CT-20', 合同编号: 'HT020', 产品名称: '传输专线+IDC', 合同结束日期: '2025-01-01' },
+      { ...base, 合同序号: 'CT-21', 合同编号: 'HT021', 产品名称: 'IDC', 合同结束日期: '2025-01-01' }
+    ]))).json();
+    assert.deepEqual(mixed.ignoredOnly.shown, ['HT021 合同测试集团（IDC）']);
+    await request('/api/contracts/commit', { method: 'POST', body: { token: mixed.token } });
+    all = await byNumber();
+    assert.deepEqual([all.HT020.unmatched, all.HT020.products, all.HT020.ignored_products], [true, ['传输专线'], ['IDC']]);
+    assert.deepEqual([all.HT021.unmatched, all.HT021.state, all.HT021.due], [false, 'noline', false]);
+    db.exec("UPDATE leased_line SET product_name = '传输专线' WHERE group_product_code = '9900000000003'");
+    const options20 = await candidates(all.HT020.id);
+    assert.deepEqual(options20.map((row) => row.product), ['传输专线', null, null]);
+    assert.deepEqual([options20[0].group_product_code, options20[0].reasons], ['9900000000003', ['产品一致']]);
+    db.exec("UPDATE leased_line SET product_name = '互联网专线' WHERE group_product_code = '9900000000003'");
+
+    // One contract, two lines, one of another group; the lines take its number and dates.
+    assert.equal((await put(all.HT001.id, 'lines', { codes: ['nope'] })).status, 400);
+    assert.equal((await put(all.HT001.id, 'lines', { codes: ['9900000000001', '9900000000004'] })).status, 200);
+    assert.deepEqual(fields('9900000000001'), { contract_no: 'HT001', contract_start_date: '2026-06-16', contract_end_date: '2028-06-16' });
+    assert.equal(db.prepare("SELECT change_source FROM change_log WHERE new_value = 'HT001' LIMIT 1").get().change_source, 'contract');
+    // The line's contract is the one that runs longest, whichever was matched last.
+    await put(all.HT002.id, 'lines', { codes: ['9900000000001'] });
+    assert.equal(fields('9900000000001').contract_no, 'HT001');
+    all = await byNumber();
+    assert.deepEqual([all.HT001.line_count, all.HT002.state, all.HT002.replaced_by], [2, 'replaced', 'HT001']);
+    assert.equal(all.HT002.effective_end, '2026-07-01', 'a contract signed anew is not extended');
+    // Undone, the line falls back to its other contract, and to nothing without one.
+    await put(all.HT001.id, 'lines', { codes: ['9900000000004'] });
+    assert.equal(fields('9900000000001').contract_no, 'HT002');
+    await put(all.HT002.id, 'lines', { codes: [] });
+    assert.deepEqual(fields('9900000000001'), { contract_no: null, contract_start_date: null, contract_end_date: null });
+    // What was typed in by hand is not cleared by a match that never wrote it.
+    db.exec("UPDATE leased_line SET contract_no = 'HAND', contract_end_date = '2030-01-01' WHERE group_product_code = '9900000000003'");
+    await put(all.HT007.id, 'lines', { codes: ['9900000000003'] });
+    assert.deepEqual([fields('9900000000003').contract_no, fields('9900000000003').contract_end_date], ['HT007', '2030-01-01'], 'the contract has no end date of its own');
+    assert.equal((await byNumber()).HT007.state, 'undated');
+
+    // Imported again: matched by serial, empty cells keep what is there, changes reach the lines.
+    const again = await (await upload(sheet([{ ...base, 合同序号: 'CT-1', 合同编号: 'HT001', 合同结束日期: '2029-06-16' }, { ...base, 合同序号: 'CT-2', 合同编号: 'HT002' }]))).json();
+    assert.deepEqual([again.added, again.updated, again.unchanged], [0, 1, 1]);
+    assert.deepEqual(again.changes.shown[0].changes.map((change) => [change.label, change.from, change.to]), [['合同结束日期', '2028-06-16', '2029-06-16']]);
+    await request('/api/contracts/commit', { method: 'POST', body: { token: again.token } });
+    all = await byNumber();
+    assert.deepEqual([all.HT001.end_date, all.HT001.total_amount, all.HT001.line_count], ['2029-06-16', 468000, 1]);
+    assert.equal(fields('9900000000004').contract_end_date, '2029-06-16');
+
+    // States by date, on a clock of its own: 合同 HT002 runs 2025-07-01 to 2026-07-01, twelve months.
+    let now = '2026-04-02';
+    const states = createContractsRouter({ db, currentUser: () => ({ username: 'tester' }), updateLine: serverModule.updateLine, today: () => now });
+    const app = express();
+    app.use(express.json());
+    app.use('/c', states);
+    const own = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => own.once('listening', resolve));
+    const call = (path, method = 'GET', body) => fetch(`http://127.0.0.1:${own.address().port}/c${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    const real = async (number) => (await (await call('/')).json()).rows.find((row) => row.contract_no === number);
+    const setLines = (codes) => call(`/${all.HT002.id}/lines`, 'PUT', { codes });
+    const renew = (body) => call(`/${all.HT002.id}/renewal`, 'PUT', body);
+    const at = async (day) => { now = day; const row = await real('HT002'); return [row.validity, row.state, row.effective_end, row.extended]; };
+    try {
+      await setLines(['9900000000001']);
+      assert.deepEqual(await at('2025-06-30'), ['pending', 'active', '2026-07-01', null]);
+      assert.deepEqual(await at('2026-04-01'), ['valid', 'active', '2026-07-01', null], '91 days left');
+      assert.deepEqual(await at('2026-04-02'), ['valid', 'due90', '2026-07-01', null], '90 days left');
+      assert.equal((await at('2026-05-02'))[1], 'due60');
+      assert.equal((await at('2026-06-01'))[1], 'due30');
+      assert.deepEqual(await at('2026-07-01'), ['valid', 'due30', '2026-07-01', null], 'the last day itself');
+      // Past its end with the line still there: extended by its own twelve months, as often as needed,
+      // and each new end is reminded of like the first.
+      assert.deepEqual(await at('2026-07-02'), ['valid', 'active', '2027-07-01', 'auto']);
+      assert.equal((await real('HT002')).effective_start, '2026-07-01');
+      assert.equal((await at('2027-06-15'))[1], 'due30');
+      assert.deepEqual(await at('2028-07-02'), ['valid', 'active', '2029-07-01', 'auto']);
+      assert.equal((await real('HT002')).default_until, '2029-07-01', 'the term it is in, not one gone by');
+      // The line follows without anyone touching the contract; a date typed in since stays.
+      await at('2026-07-02');
+      states.syncExtended();
+      assert.deepEqual(fields('9900000000001'), { contract_no: 'HT002', contract_start_date: '2026-07-01', contract_end_date: '2027-07-01' });
+      db.exec("UPDATE leased_line SET contract_end_date = '2031-01-01' WHERE group_product_code = '9900000000001'");
+      await at('2027-07-02');
+      states.syncExtended();
+      assert.equal(fields('9900000000001').contract_end_date, '2031-01-01');
+      // Without a line nothing says it goes on: it is over, and asks for one.
+      await at('2026-07-02');
+      await setLines([]);
+      assert.deepEqual(await at('2026-07-02'), ['invalid', 'expired', '2026-07-01', null]);
+      assert.equal((await real('HT002')).unmatched, true);
+      await setLines(['9900000000001']);
+
+      // Registered by hand. Not renewed: in force to its end, over after it.
+      assert.equal((await renew({ status: 'maybe' })).status, 400);
+      assert.equal((await renew({ status: 'renewed', until: '2026-07-01' })).status, 400);
+      assert.equal((await renew({ status: 'ended', note: '客户搬迁' })).status, 200);
+      assert.deepEqual(await at('2026-06-20'), ['valid', 'ended', '2026-07-01', null]);
+      assert.deepEqual(await at('2026-07-02'), ['invalid', 'ended', '2026-07-01', null]);
+      // Renewed with no date: the same term again, already before the end. With one: until that day, then by the term.
+      await renew({ status: 'renewed' });
+      assert.deepEqual(await at('2026-06-20'), ['valid', 'active', '2027-07-01', 'manual']);
+      assert.equal((await real('HT002')).default_until, '2027-07-01');
+      await renew({ status: 'renewed', until: '2026-12-31' });
+      assert.deepEqual(await at('2026-12-15'), ['valid', 'due30', '2026-12-31', 'manual']);
+      assert.equal(fields('9900000000001').contract_end_date, '2026-12-31');
+      assert.deepEqual(await at('2027-01-01'), ['valid', 'active', '2027-12-31', 'auto']);
+      await renew({ status: null });
+      // The ledger's 顺延时间 stands in place of the default; its 生效中 / 已失效 are worked out here instead.
+      db.prepare("UPDATE contract SET extended_date = '2026-10-01' WHERE id = ?").run(all.HT002.id);
+      assert.deepEqual(await at('2026-07-02'), ['valid', 'active', '2026-10-01', 'import']);
+      db.prepare('UPDATE contract SET extended_date = NULL WHERE id = ?').run(all.HT002.id);
+      assert.equal(parseContractWorkbook(sheet([{ ...base, 合同序号: 'CT-9', 合同编号: 'HT009', 状态: '已失效' }])).rows[0].status_text, undefined);
+
+      // A renewal signed under its own number: once the line is matched to it, the old one just ends.
+      await call(`/${all.HT001.id}/lines`, 'PUT', { codes: ['9900000000001', '9900000000004'] });
+      assert.deepEqual(await at('2026-06-20'), ['valid', 'replaced', '2026-07-01', null]);
+      assert.deepEqual(await at('2026-07-02'), ['invalid', 'replaced', '2026-07-01', null]);
+      assert.equal(fields('9900000000001').contract_no, 'HT001');
+      await call(`/${all.HT001.id}/lines`, 'PUT', { codes: ['9900000000004'] });
+
+      // A cancelled line ends it, whatever was registered.
+      db.exec("UPDATE leased_line SET product_status_name = '正式销户' WHERE group_product_code = '9900000000001'");
+      await renew({ status: 'renewed' });
+      assert.deepEqual((await at('2026-06-20')).slice(0, 2), ['invalid', 'cancelled']);
+      const detail = await (await call(`/${all.HT002.id}`)).json();
+      assert.equal(detail.lines[0].cancelled, true);
+      assert.match(detail.logs.map((item) => item.detail).join('|'), /登记不续约（客户搬迁）/);
+    } finally {
+      own.close();
+      own.closeAllConnections();
+    }
+
+    // The home page counts the same; the ledger's list can be rolled back and set right again.
+    assert.deepEqual((await (await request('/api/workbench')).json()).contracts, (await list()).summary);
+    db.exec("UPDATE leased_line SET contract_no = NULL, contract_end_date = NULL WHERE group_product_code = '9900000000004'; DELETE FROM contract_line WHERE group_product_code = '9900000000001'");
+    states.syncAll();
+    assert.equal(fields('9900000000004').contract_no, 'HT001');
+    assert.equal(fields('9900000000001').contract_no, null, 'a number left by a match that is gone');
+
+    // Contracts roll back on their own; afterwards the lines say what the matches say.
+    const { createBackupService } = await import('../server/lib/backup.js');
+    const store = createBackupService({ db, dbPath: process.env.LEDGER_DB_PATH, dir: join(tempDir, 'contract-backups') });
+    const kept = await store.create('manual');
+    await put(all.HT001.id, 'lines', { codes: [] });
+    assert.equal(fields('9900000000004').contract_no, null);
+    const undone = await store.restore(kept.name, 'contracts');
+    assert.deepEqual(undone.imports, []);
+    states.syncAll();
+    assert.deepEqual([(await byNumber()).HT001.line_count, fields('9900000000004').contract_no], [1, 'HT001']);
+
+    assert.equal((await request(`/api/contracts/${all.HT001.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal(fields('9900000000004').contract_no, null);
+    assert.equal((await request(`/api/contracts/${all.HT001.id}`)).status, 404);
+  } finally {
+    db.exec("DELETE FROM contract; DELETE FROM contract_import; DELETE FROM change_log WHERE leased_line_id IN (SELECT id FROM leased_line WHERE group_product_code LIKE '990000000000_'); DELETE FROM leased_line WHERE group_product_code LIKE '990000000000_'");
+  }
 });
 
 test('logout invalidates the session cookie', async () => {

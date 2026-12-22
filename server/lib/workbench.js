@@ -14,7 +14,7 @@ function beijingParts(date = new Date()) {
  * page's lines nobody has marked yet, and the strategic changes come from that import's change
  * record. Everything follows the KPI switch like the pages it points to.
  */
-export function createWorkbenchRouter({ db, leasedLineSource, kpi, strategic, repairName = (name) => name, now = () => new Date() }) {
+export function createWorkbenchRouter({ db, leasedLineSource, kpi, strategic, contracts, repairName = (name) => name, now = () => new Date() }) {
   const router = Router();
 
   function warnings(query) {
@@ -65,6 +65,7 @@ export function createWorkbenchRouter({ db, leasedLineSource, kpi, strategic, re
       },
       kpi: kpiProgress(req.query),
       warnings: warnings(req.query),
+      contracts: contracts.summary(),
       strategic: strategic.importChanges(latest?.id ?? '', req.query)
     });
   });

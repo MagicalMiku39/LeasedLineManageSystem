@@ -18,6 +18,7 @@ export const backupReasons = {
   'strategic-import': { label: '替换战客清单前', keep: 10 },
   'group-import': { label: '替换全量集团清单前', keep: 10 },
   'revenue-import': { label: '导入集团收入报表前', keep: 10 },
+  'contract-import': { label: '导入合同台账前', keep: 10 },
   weekly: { label: '每周自动', keep: 12 },
   manual: { label: '手动', keep: 10 },
   'before-restore': { label: '回退前', keep: 10 }
@@ -28,7 +29,7 @@ export const backupReasons = {
  * them). 台账类数据 takes the KPI forecasts along, because confirming a line as landed changes
  * the forecast and its progress, and the warning marks, which belong to lines. 集团收入 brings back
  * the imported reports together with the services registered against them and their audit
- * trail. Accounts, the security log, KPI targets and sent mail are never rolled back.
+ * trail. Accounts, the security log, KPI targets, settled KPI years and sent mail are never rolled back.
  */
 export const restoreScopes = {
   ledger: {
@@ -61,6 +62,15 @@ export const restoreScopes = {
     tables: [
       ['group_directory_import', '全量集团清单导入记录'],
       ['group_directory', '全量集团']
+    ]
+  },
+  contracts: {
+    label: '合同台账',
+    tables: [
+      ['contract_import', '合同台账导入记录'],
+      ['contract', '合同'],
+      ['contract_line', '合同匹配的专线'],
+      ['contract_log', '合同记录']
     ]
   },
   revenue: {
@@ -269,7 +279,7 @@ export function createBackupService({ db, dbPath, dir = process.env.BACKUP_DIR |
         FROM revenue_batch b WHERE b.status = 'committed' ORDER BY b.committed_at DESC`).all().filter((row) => !kept.has(row.id));
       return { tables, imports: undone.map((row) => ({ fileName: `${row.file_name}${row.months ? `（${row.months}）` : ''}`, importedAt: row.committed_at })) };
     }
-    const listImports = { strategic: 'strategic_import', groups: 'group_directory_import' }[scopeKey];
+    const listImports = { strategic: 'strategic_import', groups: 'group_directory_import', contracts: 'contract_import' }[scopeKey];
     if (listImports) {
       const kept = keys('snap', listImports, 'id');
       const undone = db.prepare(`SELECT id, file_name, imported_at FROM ${listImports} ORDER BY id DESC`).all().filter((row) => !kept.has(row.id));
@@ -368,7 +378,7 @@ export function createBackupService({ db, dbPath, dir = process.env.BACKUP_DIR |
  * included, so downloading one asks for the authenticator code, as does rolling back to one; none
  * of it works through the device certificate port.
  */
-export function createBackupRouter({ backups, currentUser, verifyCode, sessionKey = () => '', logEvent = () => {}, now = () => Date.now() }) {
+export function createBackupRouter({ backups, currentUser, verifyCode, sessionKey = () => '', logEvent = () => {}, afterRestore = () => {}, now = () => Date.now() }) {
   const router = Router();
   // After a correct code, deleting further backups from the same login session needs no code for
   // a while: clearing out several large backups no longer means waiting for a new code each time.
@@ -449,6 +459,7 @@ export function createBackupRouter({ backups, currentUser, verifyCode, sessionKe
     if (!codeAccepted(req, res)) return;
     try {
       const result = await backups.restore(req.params.name, scope, { createdBy: currentUser(req)?.username || '' });
+      afterRestore(scope);
       record(req, 'backup_restored', `${restoreScopes[scope].label}回退到 ${req.params.name}；回退前的数据已备份为 ${result.before.name}`);
       res.json(result);
     } catch (error) {

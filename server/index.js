@@ -27,6 +27,7 @@ import {
 import XLSX from './lib/xlsx.js';
 import { createRevenueRouter } from './lib/revenue.js';
 import { createWarningsRouter } from './lib/warnings.js';
+import { createContractsRouter } from './lib/contracts.js';
 import { createKpiRouter } from './lib/kpi.js';
 import { createStrategicRouter } from './lib/strategic.js';
 import { createGroupsRouter } from './lib/groups.js';
@@ -874,7 +875,7 @@ app.get('/api/ledger/:id', (req, res) => {
  * Edits one line's hand-kept fields and logs each change. `fields` narrows what may be written
  * (a fill link allows fewer), `by` and `source` say who did it. Returns the status and JSON.
  */
-function updateLine(id, body = {}, { fields = editableFields, by = 'admin', source = 'manual' } = {}) {
+export function updateLine(id, body = {}, { fields = editableFields, by = 'admin', source = 'manual' } = {}) {
   const existing = db.prepare('SELECT * FROM leased_line WHERE id = ?').get(id);
   if (!existing) return { status: 404, json: { error: '记录不存在' } };
 
@@ -1243,7 +1244,19 @@ app.use('/api/settings/client-certs', createClientCertRouter({
 }));
 app.get('/api/settings/security-log', securityLogHandler);
 app.get('/api/settings/security-log/summary', (req, res) => securitySummaryHandler(req, res, currentUser(req)?.username || ''));
-app.use('/api/settings/backups', createBackupRouter({ backups, currentUser, verifyCode: verifyUserCode, sessionKey, logEvent: logSecurityEvent }));
+const contractsRouter = createContractsRouter({
+  db,
+  currentUser,
+  updateLine,
+  normalizeFileName: normalizeUploadedFilename,
+  beforeImport: (req, fileName) => backups.create('contract-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
+});
+app.use('/api/contracts', contractsRouter);
+app.use('/api/settings/backups', createBackupRouter({
+  backups, currentUser, verifyCode: verifyUserCode, sessionKey, logEvent: logSecurityEvent,
+  // Lines and contracts roll back apart: afterwards the lines' contract fields follow the matches again.
+  afterRestore: (scope) => { if (scope === 'ledger' || scope === 'contracts') contractsRouter.syncAll(); }
+}));
 const kpiRouter = createKpiRouter({
   db,
   leasedLineSource,
@@ -1270,7 +1283,7 @@ app.use('/api/groups', createGroupsRouter({
   arpu: (query) => revenueRouter.arpu(query),
   beforeReplace: (req, fileName) => backups.create('group-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
 }));
-app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, repairName: repairMojibake }));
+app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, repairName: repairMojibake }));
 // 专线经营月报: one month as a Word report and an Excel workbook.
 app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter }));
 
@@ -1298,6 +1311,7 @@ function startFillPort(tls) {
 
 export function startServer() {
 backups.startWeekly();
+contractsRouter.startDaily();
 if (httpsEnabled) {
   const httpsOptions = httpsPfxFile
     ? { pfx: readFileSync(httpsPfxFile), passphrase: httpsPfxPassphrase }

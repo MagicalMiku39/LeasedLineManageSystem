@@ -3,6 +3,8 @@ import { ensureGroupDirectory } from './groups.js';
 
 // Default annual target (net additions: added minus cancelled lines) until one is set for the year.
 export const annualNetTarget = 230;
+// The first year the system kept a KPI for; the page offers every year from here to next year.
+const firstKpiYear = 2026;
 // A forecast is either lines expected to open or lines expected to be cancelled.
 export const forecastKinds = ['added', 'cancelled'];
 // How sure a forecast is, most sure first. The page names each level for its kind (已签约 for an
@@ -48,6 +50,7 @@ export function openForecastMonths(today = beijingToday()) {
 
 const groupMatchLimit = 20;
 const maxProgressNote = 500;
+const maxCarryOver = 500;
 
 function placeholders(values) {
   return values.map(() => '?').join(', ');
@@ -124,8 +127,79 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
     updated_at TEXT NOT NULL
   )`);
 
+  // A finished year's result as it stood when someone settled it: target, managers and months, for
+  // the KPI products and for all products. Later imports no longer change what the page shows.
+  db.exec(`CREATE TABLE IF NOT EXISTS kpi_year_freeze (
+    year INTEGER PRIMARY KEY,
+    net_target INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    last_import_at TEXT,
+    frozen_by TEXT,
+    frozen_at TEXT NOT NULL
+  )`);
+
   function targetFor(year) {
     return db.prepare('SELECT net_target FROM kpi_target WHERE year = ?').get(year)?.net_target ?? annualNetTarget;
+  }
+
+  function lastImportAt() {
+    return db.prepare("SELECT MAX(imported_at) AS at FROM import_batch WHERE status = 'finished'").get().at ?? null;
+  }
+
+  // Every year the page can show: from the first with a KPI to next year.
+  function kpiYears() {
+    const next = currentPeriod().year + 1;
+    const first = db.prepare(`SELECT MIN(year) AS year FROM (
+      SELECT year FROM kpi_target UNION ALL SELECT year FROM kpi_forecast UNION ALL SELECT year FROM kpi_year_freeze)`).get().year;
+    const start = Math.min(firstKpiYear, first ?? firstKpiYear, next - 1);
+    return Array.from({ length: next - start + 1 }, (_, index) => start + index);
+  }
+
+  /** The year's additions and cancellations as the ledger has them now, by manager and by month. */
+  function ledgerActuals(year, query) {
+    const source = leasedLineSource(query);
+    const statusName = "COALESCE(product_status_name, ledger_status, '')";
+    const range = [`${year}-01-01`, `${year + 1}-01-01`];
+    const managers = db.prepare(
+      `SELECT COALESCE(NULLIF(manager_name, ''), '未填写') AS manager_name,
+              SUM(CASE WHEN start_time >= ? AND start_time < ? AND ${statusName} IN (${placeholders(addedStatuses)}) THEN 1 ELSE 0 END) AS added,
+              SUM(CASE WHEN status_time >= ? AND status_time < ? AND ${statusName} IN (${placeholders(cancelledStatuses)}) THEN 1 ELSE 0 END) AS cancelled
+       FROM ${source}
+       GROUP BY COALESCE(NULLIF(manager_name, ''), '未填写')`
+    ).all(...range, ...addedStatuses, ...range, ...cancelledStatuses)
+      .filter((row) => row.added > 0 || row.cancelled > 0)
+      .map((row) => ({ ...row, net: row.added - row.cancelled }));
+    // The same lines by month of their start / status time, for the year's trend.
+    const perMonth = (column, statuses) => Object.fromEntries(db.prepare(
+      `SELECT CAST(substr(${column}, 6, 2) AS INTEGER) AS month, COUNT(*) AS count
+       FROM ${source}
+       WHERE ${column} >= ? AND ${column} < ? AND ${statusName} IN (${placeholders(statuses)})
+       GROUP BY month`
+    ).all(...range, ...statuses).map((row) => [row.month, row.count]));
+    const addedByMonth = perMonth('start_time', addedStatuses);
+    const cancelledByMonth = perMonth('status_time', cancelledStatuses);
+    const monthly = Array.from({ length: 12 }, (_, index) => ({
+      month: index + 1,
+      added: addedByMonth[index + 1] ?? 0,
+      cancelled: cancelledByMonth[index + 1] ?? 0
+    }));
+    return { managers, monthly };
+  }
+
+  function totalsOf(managers) {
+    const added = managers.reduce((sum, row) => sum + row.added, 0);
+    const cancelled = managers.reduce((sum, row) => sum + row.cancelled, 0);
+    return { added, cancelled, net: added - cancelled };
+  }
+
+  const scopeOf = (query) => (String(query?.kpiMode ?? '1') === '0' ? 'all' : 'kpi');
+
+  /** A settled year's result for the KPI switch, or null while the year still follows the ledger. */
+  function settledYear(year, query) {
+    const row = db.prepare('SELECT * FROM kpi_year_freeze WHERE year = ?').get(year);
+    if (!row) return null;
+    const { managers, monthly } = JSON.parse(row.data)[scopeOf(query)];
+    return { managers, monthly, target: row.net_target, at: row.frozen_at, by: row.frozen_by || '', lastImportAt: row.last_import_at };
   }
 
   ensureGroupDirectory(db);
@@ -174,8 +248,17 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
     return db.prepare(`${forecastSelect} WHERE f.year = ? AND f.archive_status IS NULL ORDER BY f.month ASC, f.kind ASC, f.id ASC`).all(year).map(withRemaining);
   }
 
-  function archivedRows() {
-    return db.prepare(`${forecastSelect} WHERE f.archive_status IS NOT NULL ORDER BY f.archived_at DESC, f.id DESC LIMIT 500`).all().map(withRemaining);
+  // This year's archive also holds next year's reserve, as its lists do; a past year has its own.
+  function archivedRows(year) {
+    const upTo = year === currentPeriod().year ? year + 1 : year;
+    return db.prepare(`${forecastSelect} WHERE f.archive_status IS NOT NULL AND f.year BETWEEN ? AND ? ORDER BY f.archived_at DESC, f.id DESC LIMIT 500`)
+      .all(year, upTo).map(withRemaining);
+  }
+
+  // Forecasts of finished years still open: neither landed nor archived nor moved to a new month.
+  function leftoverRows() {
+    return db.prepare(`${forecastSelect} WHERE f.year < ? AND f.archive_status IS NULL ORDER BY f.year ASC, f.month ASC, f.id ASC`)
+      .all(currentPeriod().year).map(withRemaining).filter((row) => row.remaining > 0);
   }
 
   function forecastRow(id) {
@@ -226,33 +309,24 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
       .map((line) => ({ ...line, sameProduct: line.product_name === forecast.product_type }));
   }
 
-  /** Forecasts with something to look at, for the notice after an import. */
-  // For the monthly report: a year's net target as set on the KPI page.
+  // For the monthly report: a year's net target as set on the KPI page, and its settled result.
   router.targetFor = (year) => targetFor(year);
-  router.countSuggestions = () => forecastRows(currentPeriod().year)
+  router.settledYear = settledYear;
+  /** Forecasts with something to look at, for the notice after an import. December's lines can
+      arrive in January, so the finished years' open forecasts count too. */
+  router.countSuggestions = () => [...leftoverRows(), ...forecastRows(currentPeriod().year)]
     .reduce((sum, forecast) => sum + Math.min(suggestionsFor(forecast).length, forecast.remaining), 0);
 
-  /** The KPI page's figures; the workbench shows the same ones. */
-  router.overview = (query) => {
-    const period = currentPeriod();
-    const source = leasedLineSource(query);
-    const statusName = "COALESCE(product_status_name, ledger_status, '')";
-    const range = [period.yearStart, period.nextYearStart];
-
-    const managers = db.prepare(
-      `SELECT COALESCE(NULLIF(manager_name, ''), '未填写') AS manager_name,
-              SUM(CASE WHEN start_time >= ? AND start_time < ? AND ${statusName} IN (${placeholders(addedStatuses)}) THEN 1 ELSE 0 END) AS added,
-              SUM(CASE WHEN status_time >= ? AND status_time < ? AND ${statusName} IN (${placeholders(cancelledStatuses)}) THEN 1 ELSE 0 END) AS cancelled
-       FROM ${source}
-       GROUP BY COALESCE(NULLIF(manager_name, ''), '未填写')`
-    ).all(...range, ...addedStatuses, ...range, ...cancelledStatuses)
-      .filter((row) => row.added > 0 || row.cancelled > 0)
-      .map((row) => ({ ...row, net: row.added - row.cancelled }));
-
-    const added = managers.reduce((sum, row) => sum + row.added, 0);
-    const cancelled = managers.reduce((sum, row) => sum + row.cancelled, 0);
-    const forecasts = forecastRows(period.year).map((row) => ({ ...row, suggestions: suggestionsFor(row).length }));
-    const reserve = forecastRows(period.year + 1).map((row) => ({ ...row, suggestions: suggestionsFor(row).length }));
+  /** The KPI page's figures for a year, this year unless told otherwise; the workbench shows the same ones. */
+  router.overview = (query, year = currentPeriod().year) => {
+    const thisYear = currentPeriod().year;
+    const phase = year < thisYear ? 'past' : year > thisYear ? 'next' : 'current';
+    const live = ledgerActuals(year, query);
+    const settled = settledYear(year, query);
+    const { managers, monthly } = settled || live;
+    const actual = totalsOf(managers);
+    const forecasts = forecastRows(year).map((row) => ({ ...row, suggestions: suggestionsFor(row).length }));
+    const reserve = (phase === 'current' ? forecastRows(year + 1) : []).map((row) => ({ ...row, suggestions: suggestionsFor(row).length }));
     const pending = forecasts.filter((row) => !row.landed);
     const total = (rows) => rows.reduce((sum, row) => sum + row.remaining, 0);
     const split = (rows) => ({
@@ -266,38 +340,37 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
     const overdue = pending.filter((row) => row.overdue);
     const forecastAdded = total(pending.filter((row) => row.kind === 'added'));
     const forecastCancelled = total(pending.filter((row) => row.kind === 'cancelled'));
-    const actualNet = added - cancelled;
-
-    // The same lines by month of their start / status time, for the year's trend.
-    const perMonth = (column, statuses) => Object.fromEntries(db.prepare(
-      `SELECT CAST(substr(${column}, 6, 2) AS INTEGER) AS month, COUNT(*) AS count
-       FROM ${source}
-       WHERE ${column} >= ? AND ${column} < ? AND ${statusName} IN (${placeholders(statuses)})
-       GROUP BY month`
-    ).all(...range, ...statuses).map((row) => [row.month, row.count]));
-    const addedByMonth = perMonth('start_time', addedStatuses);
-    const cancelledByMonth = perMonth('status_time', cancelledStatuses);
-    const monthly = Array.from({ length: 12 }, (_, index) => ({
-      month: index + 1,
-      added: addedByMonth[index + 1] ?? 0,
-      cancelled: cancelledByMonth[index + 1] ?? 0
-    }));
+    // What finished years left open, by year: work for the page to point at.
+    const leftover = Object.values(leftoverRows().reduce((years, row) => {
+      const entry = years[row.year] ||= { year: row.year, forecasts: 0, added: 0, cancelled: 0, suggestions: 0 };
+      entry.forecasts += 1;
+      entry[row.kind === 'cancelled' ? 'cancelled' : 'added'] += row.remaining;
+      entry.suggestions += Math.min(suggestionsFor(row).length, row.remaining);
+      return years;
+    }, {}));
 
     // How much of the year has gone by, against how much of the target is done.
     const now = today();
-    const target = targetFor(period.year);
-    const elapsed = now.year === period.year ? now.dayOfYear / now.daysInYear : null;
+    const target = settled?.target ?? targetFor(year);
+    const elapsed = phase === 'current' && now.year === year ? now.dayOfYear / now.daysInYear : null;
 
     return {
-      year: period.year,
-      lastImportAt: db.prepare("SELECT MAX(imported_at) AS at FROM import_batch WHERE status = 'finished'").get().at ?? null,
+      year,
+      thisYear,
+      years: kpiYears(),
+      phase,
+      lastImportAt: lastImportAt(),
       target,
+      targetSet: Boolean(settled || db.prepare('SELECT 1 FROM kpi_target WHERE year = ?').get(year)),
       defaultTarget: annualNetTarget,
-      currentMonth: now.year === period.year ? now.month : null,
+      // The settled result, with what the ledger comes to now, so a later change can be seen.
+      settled: settled && { at: settled.at, by: settled.by, lastImportAt: settled.lastImportAt, live: totalsOf(live.managers) },
+      leftover,
+      currentMonth: phase === 'current' && now.year === year ? now.month : null,
       months: openForecastMonths(now),
       confidenceLevels,
       productTypes,
-      archived: archivedRows(),
+      archived: archivedRows(year),
       archiveReasons,
       archiveWords,
       // Everyone a forecast for a new group can be put under: every manager the ledger or the full
@@ -308,7 +381,7 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
            UNION SELECT TRIM(manager_name) FROM group_directory
          ) WHERE COALESCE(name, '') <> '' ORDER BY name`
       ).all().map((row) => row.name),
-      actual: { added, cancelled, net: actualNet },
+      actual,
       monthly,
       pace: elapsed === null ? null : { elapsed, dayOfYear: now.dayOfYear, daysInYear: now.daysInYear, expected: Math.round(target * elapsed) },
       forecast: {
@@ -318,7 +391,7 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
         byMonth,
         byConfidence,
         overdue: { forecasts: overdue.length, ...split(overdue) },
-        expectedNet: actualNet + forecastAdded - forecastCancelled
+        expectedNet: actual.net + forecastAdded - forecastCancelled
       },
       managers,
       forecasts,
@@ -327,18 +400,68 @@ export function createKpiRouter({ db, leasedLineSource, currentUser, currentPeri
   };
 
   router.get('/', (req, res) => {
-    res.json(router.overview(req.query));
+    const year = req.query.year === undefined ? currentPeriod().year : Number(req.query.year);
+    if (!kpiYears().includes(year)) return res.status(400).json({ error: '没有这个年度的 KPI' });
+    res.json(router.overview(req.query, year));
   });
 
-  // The current year's target, editable on the page.
+  // A year's target, editable on the page: next year's can be set ahead; a settled year's is fixed.
   router.put('/target', (req, res) => {
     const target = Number(req.body?.target);
     if (!Number.isSafeInteger(target) || target <= 0) return res.status(400).json({ error: '年度目标须为正整数' });
-    const year = currentPeriod().year;
+    const year = req.body?.year === undefined ? currentPeriod().year : Number(req.body.year);
+    if (!kpiYears().includes(year)) return res.status(400).json({ error: '没有这个年度的 KPI' });
+    if (settledYear(year)) return res.status(409).json({ error: `${year} 年已定格，取消定格后才能修改目标` });
     db.prepare(`INSERT INTO kpi_target (year, net_target, updated_by, updated_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(year) DO UPDATE SET net_target = excluded.net_target, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
       .run(year, target, currentUser(req)?.username || '', new Date().toISOString());
     res.json({ year, target });
+  });
+
+  // Settling a finished year keeps its result as it is now; undoing it goes back to the ledger.
+  router.post('/years/:year/settle', (req, res) => {
+    const year = Number(req.params.year);
+    if (!kpiYears().includes(year)) return res.status(400).json({ error: '没有这个年度的 KPI' });
+    if (year >= currentPeriod().year) return res.status(400).json({ error: `${year} 年还没有结束，不能定格` });
+    if (settledYear(year)) return res.status(409).json({ error: `${year} 年已经定格` });
+    const data = { kpi: ledgerActuals(year, { kpiMode: '1' }), all: ledgerActuals(year, { kpiMode: '0' }) };
+    db.prepare('INSERT INTO kpi_year_freeze (year, net_target, data, last_import_at, frozen_by, frozen_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(year, targetFor(year), JSON.stringify(data), lastImportAt(), currentUser(req)?.username || '', new Date().toISOString());
+    res.status(201).json({ year });
+  });
+
+  router.delete('/years/:year/settle', (req, res) => {
+    const year = Number(req.params.year);
+    const result = db.prepare('DELETE FROM kpi_year_freeze WHERE year = ?').run(Number.isSafeInteger(year) ? year : 0);
+    if (result.changes === 0) return res.status(404).json({ error: '这个年度没有定格' });
+    res.json({ year });
+  });
+
+  // Moves several unfinished forecasts to one new month at once: all of them or none.
+  router.post('/forecasts/carry-over', (req, res) => {
+    const ids = [...new Set(Array.isArray(req.body?.ids) ? req.body.ids : [])];
+    const year = Number(req.body?.year);
+    const month = Number(req.body?.month);
+    if (!ids.length || ids.length > maxCarryOver || !ids.every((id) => Number.isSafeInteger(id) && id > 0)) return res.status(400).json({ error: '请选择要顺延的预计任务' });
+    if (!isOpenMonth(year, month)) return res.status(400).json({ error: '预计月份只能选本月到明年年底' });
+    const rows = ids.map((id) => forecastRow(id));
+    if (rows.some((row) => !row || row.archived || row.remaining <= 0)) return res.status(409).json({ error: '有预计任务已经落地、归档或删除，请刷新后再试' });
+    const now = new Date().toISOString();
+    const username = currentUser(req)?.username || '';
+    db.exec('BEGIN');
+    try {
+      for (const row of rows) {
+        if (row.year === year && row.month === month) continue;
+        db.prepare('UPDATE kpi_forecast SET year = ?, month = ?, updated_at = ? WHERE id = ?').run(year, month, now, row.id);
+        db.prepare('INSERT INTO kpi_forecast_progress (forecast_id, note, landed_count, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(row.id, `预计月份：${monthName(row.year, row.month)} → ${monthName(year, month)}（批量顺延）`, row.landed_count, username, now);
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    res.json({ moved: rows.length });
   });
 
   // Group lookup for the forecast form: code or name, one row per group code. Groups with lines

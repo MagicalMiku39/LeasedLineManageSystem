@@ -228,6 +228,13 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
                   onAction={() => onNavigate({ view: 'operations', section: 'warnings' })}
                 />
                 <TodoRow
+                  title="合同 90 天内到期"
+                  count={data.contracts.due}
+                  detail={data.contracts.total ? `30 天内 ${data.contracts.due30} · 31–60 天 ${data.contracts.due60} · 61–90 天 ${data.contracts.due90} · 待匹配专线 ${data.contracts.unmatched}` : '还没有导入合同台账'}
+                  action="去处理"
+                  onAction={() => onNavigate({ view: 'contracts', contracts: data.contracts.due ? 'due' : '' })}
+                />
+                <TodoRow
                   title="这次导入后流失的战客集团"
                   count={lostCount}
                   detail={data.strategic.listed ? '已渗透变为已流失，明细见下方“战客异动”' : '还没有导入战客清单'}

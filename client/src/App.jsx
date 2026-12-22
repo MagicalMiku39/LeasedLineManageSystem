@@ -6,6 +6,7 @@ import AppHeader from './components/AppHeader.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import { AuthStatusView, LoginView, SetupView } from './components/AuthViews.jsx';
 import { NoticeBar } from './components/Feedback.jsx';
+import ContractLedger from './ContractLedger.jsx';
 import ExtensionLedger from './ExtensionLedger.jsx';
 import FillPage from './FillPage.jsx';
 import GroupRevenue from './GroupRevenue.jsx';
@@ -32,6 +33,7 @@ const settingsCategoryKey = 'ledger-settings-category';
 const ledgerSections = [
   { key: 'ledger', label: '台账明细' },
   { key: 'imports', label: '导入记录' },
+  { key: 'contracts', label: '合同台账' },
   { key: 'extensions', label: '延伸台账' }
 ];
 
@@ -42,6 +44,7 @@ const refreshTitles = {
   revenue: '重新读取收入数据',
   operations: '重新读取运营中心当前页面',
   imports: '重新读取导入记录',
+  contracts: '重新读取合同台账',
   extensions: '重新读取专线延伸台账',
   settings: '重新读取设置'
 };
@@ -81,6 +84,9 @@ function App() {
   const operationsActions = useRef(null);
   const groupsActions = useRef(null);
   const extensionActions = useRef(null);
+  const contractActions = useRef(null);
+  // Which contracts a 导入概览 link points at; a new object each time.
+  const [contractFocus, setContractFocus] = useState(null);
   // Which group's profile the 集团 page shows; null is the list. A new object each time, so the page follows it.
   const [groupFocus, setGroupFocus] = useState({ groupCode: null });
   const [groupsRevision, setGroupsRevision] = useState(0);
@@ -157,6 +163,7 @@ function App() {
     // A menu click is a fresh visit: no group or import left open by a 导入概览 link.
     setStrategicFocus(null);
     setImportsFocus(null);
+    setContractFocus(null);
     if (view === 'groups') setGroupFocus({ groupCode: null });
     setActiveView(view);
   }
@@ -261,6 +268,8 @@ function App() {
       ? { kind: 'dialog', title: '导入全量集团清单', open: () => groupsActions.current?.openImport() }
     : activeView === 'extensions'
       ? { kind: 'dialog', title: '从邮件录入专线延伸项目', label: '邮件录入', open: () => extensionActions.current?.openImport() }
+    : activeView === 'contracts'
+      ? { kind: 'dialog', title: '导入合同台账', label: '导入合同', open: () => contractActions.current?.openImport() }
     : activeView === 'operations' && operationsSection === 'strategic'
       ? { kind: 'dialog', title: '导入战客清单', open: () => operationsActions.current?.openImport?.() }
       : { kind: 'file', title: '导入专线台账 Excel', busy: uploading, onFile: uploadLedgerExcel };
@@ -268,6 +277,7 @@ function App() {
   const exportActions = {
     operations: { title: '导出运营中心当前页面', run: () => operationsActions.current?.exportData() },
     groups: { title: '导出集团（跟随当前筛选）', run: () => groupsActions.current?.exportData() },
+    contracts: { title: '导出合同台账（跟随当前筛选）', run: () => contractActions.current?.exportData() },
     extensions: { title: '导出专线延伸台账（跟随当前筛选）', run: () => extensionActions.current?.exportData() },
     revenue: { title: '导出当前收入视图', run: () => revenueActions.current?.exportData(), disabled: !revenueExportReady }
   };
@@ -278,12 +288,13 @@ function App() {
     : exportActions[activeView] || ledgerExport;
 
   // Links from the 导入概览 (and the import notice) to the page where each item is handled.
-  function navigate({ view, section, groupCode, batchId }) {
+  function navigate({ view, section, groupCode, batchId, contracts }) {
     if (view === 'operations') {
       setOperationsSection(section);
       setStrategicFocus(groupCode ? { groupCode } : null);
     }
     setImportsFocus(view === 'imports' && batchId ? { batchId } : null);
+    setContractFocus(view === 'contracts' ? { view: contracts || '' } : null);
     setActiveView(view);
     window.scrollTo(0, 0);
   }
@@ -311,6 +322,10 @@ function App() {
     }
     if (activeView === 'extensions') {
       extensionActions.current?.refresh();
+      return;
+    }
+    if (activeView === 'contracts') {
+      contractActions.current?.refresh();
       return;
     }
     if (activeView === 'settings') {
@@ -369,6 +384,8 @@ function App() {
         return <Groups ref={groupsActions} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenLine={openDetail} focus={groupFocus} onForecast={forecastForGroup} />;
       case 'extensions':
         return <ExtensionLedger ref={extensionActions} refreshToken={importsRevision} tabs={ledgerTabs} />;
+      case 'contracts':
+        return <ContractLedger ref={contractActions} refreshToken={importsRevision} tabs={ledgerTabs} focus={contractFocus} onOpenLine={openDetail} onLinesChanged={() => { reloadLedgerPage(); setOperationsRevision((value) => value + 1); }} />;
       case 'imports':
         return <ImportRecords refreshToken={importsRevision} onOpenLine={openDetail} focus={importsFocus} tabs={ledgerTabs} />;
       case 'settings':

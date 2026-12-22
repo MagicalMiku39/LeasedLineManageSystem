@@ -71,7 +71,13 @@ export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strate
     // 规模: the month, the month before, and the year up to the month's end.
     const thisMonth = lineCounts(source, period.monthStart, period.nextMonthStart);
     const lastMonth = lineCounts(source, monthPeriod(period.previous).monthStart, period.monthStart);
-    const yearToDate = lineCounts(source, period.yearStart, period.nextMonthStart);
+    // December's year figures are the year's result: once settled on the KPI page, that one is used.
+    const settled = period.number === 12 ? kpi.settledYear?.(period.year, { kpiMode: kpiMode ? '1' : '0' }) ?? null : null;
+    const settledOf = new Map((settled?.managers || []).map((row) => [row.manager_name, row]));
+    const settledSum = (field) => settled.managers.reduce((sum, row) => sum + row[field], 0);
+    const yearToDate = settled
+      ? { added: settledSum('added'), cancelled: settledSum('cancelled'), net: settledSum('net') }
+      : lineCounts(source, period.yearStart, period.nextMonthStart);
     const stopped = db.prepare(`SELECT COUNT(*) AS n FROM ${source} WHERE status_time >= ? AND status_time < ? AND ${statusName} = ?`)
       .get(period.monthStart, period.nextMonthStart, stoppedStatus).n;
     const dated = db.prepare(`SELECT product_status_name, ledger_status, start_time, status_time FROM ${source}`).all();
@@ -95,7 +101,7 @@ export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strate
     // 年度平均专线 ARPU from January to this month, as the KPI page works it out.
     const yearArpu = revenue.yearArpu({ year: String(period.year), through: month });
     const yearArpuOf = new Map(yearArpu.managers.map((row) => [row.name, row.arpu]));
-    const managers = db.prepare(
+    const managerLines = db.prepare(
       `SELECT COALESCE(NULLIF(manager_name, ''), '未填写') AS name,
         SUM(CASE WHEN start_time >= ? AND start_time < ? AND ${statusName} IN (${marks(addedStatuses)}) THEN 1 ELSE 0 END) AS monthAdded,
         SUM(CASE WHEN status_time >= ? AND status_time < ? AND ${statusName} IN (${marks(cancelledStatuses)}) THEN 1 ELSE 0 END) AS monthCancelled,
@@ -111,7 +117,17 @@ export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strate
       period.monthStart, period.nextMonthStart, ...cancelledStatuses,
       period.yearStart, period.nextMonthStart, ...addedStatuses,
       period.yearStart, period.nextMonthStart, ...cancelledStatuses
-    ).map((row) => ({
+    );
+    if (settled) {
+      for (const row of managerLines) {
+        row.yearAdded = settledOf.get(row.name)?.added ?? 0;
+        row.yearCancelled = settledOf.get(row.name)?.cancelled ?? 0;
+        settledOf.delete(row.name);
+      }
+      // A manager in the settled result whose lines have all moved to someone else since.
+      for (const [name, row] of settledOf) managerLines.push({ name, monthAdded: 0, monthCancelled: 0, monthFeeNet: 0, yearAdded: row.added, yearCancelled: row.cancelled });
+    }
+    const managers = managerLines.map((row) => ({
       ...row,
       monthNet: row.monthAdded - row.monthCancelled,
       yearNet: row.yearAdded - row.yearCancelled,
