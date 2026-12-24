@@ -148,7 +148,7 @@ uploads/
 
 导错文件时，在备份列表中点“回退”：选择回退“台账类数据”（台账、导入记录、变更记录、手工修改记录、预警标记、KPI 预计任务及其落地确认和进展）或“战客清单”，先看会撤销哪些导入和多少条记录，再输入验证码确认。回退前系统会先把当前数据备份为“回退前”，回退到它就能撤销这次回退。账号、安全日志、收入数据、KPI 目标、已发送的邮件记录不会被回退。回退不需要重启服务。
 
-这些备份和数据库在同一块磁盘上，只能防误操作。请定期把 `data/backups/` 中最新的一份复制到服务器以外的地方。服务器或数据库文件损坏时，才需要用整份备份替换数据库：停止服务，解压后替换 `data/ledger.db`（同时删除旧的 `ledger.db-wal`、`ledger.db-shm`），再启动。整份替换会连同账号和安全日志一起回到备份时的状态：
+这些备份和数据库在同一块磁盘上，只能防误操作，防服务器故障请开启下面的异地备份。服务器或数据库文件损坏时，才需要用整份备份替换数据库：停止服务，解压后替换 `data/ledger.db`（同时删除旧的 `ledger.db-wal`、`ledger.db-shm`），再启动。整份替换会连同账号和安全日志一起回到备份时的状态：
 
 ```bash
 sudo systemctl stop leased-line
@@ -157,6 +157,31 @@ gunzip -c data/backups/ledger-备份文件名.db.gz > data/ledger.db
 rm -f data/ledger.db-wal data/ledger.db-shm
 sudo systemctl start leased-line
 ```
+
+### 异地备份
+
+每天凌晨把一份备份加密后传到另一台服务器。对方服务器只需有 SSH 服务和足够的磁盘空间，本机需要 `openssh-client`（Ubuntu 默认已安装）。
+
+在“设置 → 备份与恢复 → 异地备份”中：
+
+1. 填写对方服务器的地址、SSH 端口、用户名（默认 `ledger-backup`）和保存目录，点“读取服务器指纹”。
+2. 在对方服务器上执行页面给出的 `ssh-keygen -lf …` 命令，核对两边指纹一致后保存。**把页面显示的恢复密钥保存到这台服务器以外的地方**，没有它就打不开异地备份。
+3. 在对方服务器上用 root 执行页面给出的授权命令。它建立专用用户，并只允许本系统的密钥传输文件。
+4. 点“开启每日备份”，会先测试连接，然后立即上传第一份。
+
+对方服务器或云平台安全组需要允许本机访问它的 SSH 端口，建议只放行本机 IP。连接设置、密钥和恢复密钥保存在 `data/offsite/`（可用环境变量 `OFFSITE_DIR` 指定其他目录），不在数据库和备份里。
+
+本机损坏后，在新服务器上按本文部署好系统（不要启动服务），从对方服务器取回最新的 `.db.gz.enc` 文件，然后：
+
+```bash
+node scripts/restore-offsite-backup.mjs ledger-备份文件名.db.gz.enc
+mkdir -p data
+mv ledger-restored.db data/ledger.db
+rm -f data/ledger.db-wal data/ledger.db-shm
+sudo systemctl start leased-line
+```
+
+账号和 Google Authenticator 绑定随数据库一起恢复。异地备份只包含数据库，HTTPS 证书、systemd 环境变量和邮箱授权需要在新服务器上重新配置。
 
 ## 10. Agent Mail 邮件授权与抄送
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Copy, DatabaseBackup, Download, FilePlus2, Fingerprint, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
 import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
+import OffsiteBackup from './OffsiteBackup.jsx';
 import { describeSource, isAlertEvent, securityEventLabels, securityLogCategories } from './securityLog.js';
 import { beijingTime } from './utils.js';
 import { saveFile } from './saveFile.js';
@@ -15,7 +16,7 @@ const categoryStorageKey = 'ledger-settings-category';
 const settingsCategories = [
   { key: 'account', label: '账号与登录', icon: UserRound, description: '通行密钥：用指纹、面容或锁屏密码一步登录，登录页优先使用。修改密码：需要当前密码和 Google Authenticator 验证码，修改后其他设备上的登录会退出。' },
   { key: 'access', label: '访问控制', icon: KeyRound, description: '设备证书：让 IP 不固定的手机安全访问系统，不用逐个开放 IP 白名单。填报端口：让客户经理在外网打开填报链接（用域名对外部署时不需要）。' },
-  { key: 'backup', label: '备份与恢复', icon: DatabaseBackup, description: '导入前和每周自动备份整个数据库；导错文件时回退台账类数据、战客清单或全量集团清单，回退也可以撤销。' },
+  { key: 'backup', label: '备份与恢复', icon: DatabaseBackup, description: '导入前和每周自动备份整个数据库，还可以每天加密后传到另一台服务器；导错文件时回退台账类数据、战客清单或全量集团清单，回退也可以撤销。' },
   { key: 'log', label: '安全日志', icon: ScrollText, description: '登录、修改密码、通行密钥、设置页验证码、证书和端口、备份下载与回退的操作记录。' }
 ];
 
@@ -1106,13 +1107,26 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
               description={(
                 <>
                   <p>每次导入到达日清单、替换战客清单或全量集团清单之前，以及每周一次自动备份。在列表中点“回退”，先看会撤销什么，再确认。</p>
-                  <p>备份和数据库在同一台服务器上，防得了误操作，防不了服务器故障。请定期下载一份存到别处。</p>
+                  <p>这些备份和数据库在同一台服务器上，防得了误操作，防不了服务器故障，服务器故障要靠下面的异地备份。</p>
                 </>
               )}
             >
               {readOnly
                 ? <p className="subtle settings-first">通过设备证书端口登录时不能管理备份，请从公司网络访问。</p>
                 : <Backups reloadKey={`${refreshToken}:${revision}`} onCode={setCodeAction} onDataRestored={onDataRestored} />}
+            </Section>
+          )}
+          {data && !readOnly && category === 'backup' && (
+            <Section
+              title="异地备份"
+              description={(
+                <>
+                  <p>每天凌晨备份一次，加密后传到另一台服务器，并每月取回一份实际打开检查。超过一天半没有成功时，登录后页面顶部会提醒。</p>
+                  <p>对方服务器只存放加密文件，看不到内容。打开备份需要恢复密钥，请另外保存。</p>
+                </>
+              )}
+            >
+              <OffsiteBackup reloadKey={`${refreshToken}:${revision}`} onCode={setCodeAction} />
             </Section>
           )}
 

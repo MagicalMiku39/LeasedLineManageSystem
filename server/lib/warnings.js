@@ -25,10 +25,10 @@ export function warningLevel(days) {
   return 'green';
 }
 
-export function createWarningsRouter({ db, leasedLineSource, currentUser, fillLinks }) {
+export function createWarningsRouter({ db, leasedLineSource, currentUser, fillLinks, arrears }) {
   const router = Router();
   ensureWarningMarks(db);
-  router.use(createWarningMailRouter({ db, leasedLineSource, currentUser, stoppedDays, warningLevel, fillLinks }));
+  router.use(createWarningMailRouter({ db, leasedLineSource, currentUser, stoppedDays, warningLevel, fillLinks, arrears }));
   router.get('/', (req, res) => {
     const asOf = String(req.query.asOf ?? new Intl.DateTimeFormat('sv-SE', {
       timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'

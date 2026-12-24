@@ -3,6 +3,7 @@ import { markJoin, markUpsertSql } from './warning-marks.js';
 import { Router } from 'express';
 import { agentMail } from './agent-mail.js';
 import { addedStatuses, cancelledStatuses } from './ledger-rules.js';
+import { arrearsLevels } from './arrears.js';
 import { requestSource } from './client-cert.js';
 
 // The fill link a summary can carry: what it opens and for how long.
@@ -16,8 +17,16 @@ const signed = (value) => `${value > 0 ? '+' : ''}${value}`;
 const levelLabels = { green: '绿色（0–89 天）', yellow: '黄色（90–149 天）', red: '红色（150–179 天）', cancel: '待销户（满 180 天）' };
 export const managerKey = (row) => row.manager_job_no?.trim() ? `job:${row.manager_job_no.trim()}` : `name:${row.manager_name?.trim() || ''}`;
 
-export function createWarningMailRouter({ db, leasedLineSource, currentUser, stoppedDays, warningLevel, mail = agentMail, fillLinks = null }) {
+export function createWarningMailRouter({ db, leasedLineSource, currentUser, stoppedDays, warningLevel, mail = agentMail, fillLinks = null, arrears = null }) {
   const router = Router();
+  // Two kinds of message share the checks and records below: about lines stopped for arrears, and
+  // about lines still in service that owe. A report without a kind is of the first.
+  const kindOf = (value) => (value === 'arrears' && arrears ? 'arrears' : 'stopped');
+  const writeMarks = (kind, ids, by, at) => {
+    if (kind === 'arrears') return arrears.writeMarks(ids, 'remind', by);
+    const mark = db.prepare(markUpsertSql);
+    for (const id of ids) mark.run('remind', by, at, id);
+  };
   db.exec(`CREATE TABLE IF NOT EXISTS warning_mail_contact (
     manager_key TEXT PRIMARY KEY, email TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL
   );
@@ -38,7 +47,25 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     }
     return [...managers.values()];
   }
-  function reportFor(id, asOf, kpiMode) {
+  const sealed = (report) => ({ report, fingerprint: createHash('sha256').update(JSON.stringify(report)).digest('hex') });
+
+  // One line in service that owes, as of the last ledger import.
+  function arrearsReport(id, kpiMode) {
+    const row = arrears.rows({ kpiMode }).find((item) => item.id === id);
+    if (!row) throw new Error('该专线已不再欠费或状态已变，请刷新');
+    if (!row.manager_name?.trim()) throw new Error('该专线缺少客户经理，无法确定收件人');
+    const contact = db.prepare('SELECT email FROM warning_mail_contact WHERE manager_key = ?').get(managerKey(row));
+    if (!contact?.email) throw new Error(`请先在客户经理邮箱设置中填写 ${row.manager_name} 的邮箱`);
+    const asOf = arrears.asOf();
+    return sealed({
+      kind: 'arrears', lineId: id, asOf, kpiMode: String(kpiMode ?? '1'), recipient: contact.email, cc: mail.defaultCc(), manager: row.manager_name,
+      subject: `在用专线欠费催缴｜${row.group_name || row.group_code || '集团'}｜${asOf}`,
+      body: `${row.manager_name}，您好：\n\n以下专线仍在使用但已欠费，请联系客户催缴。\n\n数据日期：${asOf}\n集团编码：${row.group_code || '-'}\n集团名称：${row.group_name || '-'}\n集团产品编码：${row.group_product_code || '-'}\n产品名称：${row.product_name || '-'}\n产品账户：${row.group_product_account_id || '-'}\n状态：${row.status}\n总欠费：${amount(row.total_arrears)} 元\n月资费：${row.monthly_fee > 0 ? `${amount(row.monthly_fee)} 元，欠费约合 ${row.months} 个月` : '-'}\n\n${row.status === '停机执行中' ? '该专线正在执行停机，请优先处理。' : '请核实欠费原因并尽快催缴，避免停机和销户。'}`
+    });
+  }
+
+  function reportFor(id, asOf, kpiMode, kind = 'stopped') {
+    if (kindOf(kind) === 'arrears') return arrearsReport(id, kpiMode);
     if (!Number.isSafeInteger(id) || id < 1 || !/^\d{4}-\d{2}-\d{2}$/.test(String(asOf)) || stoppedDays(asOf, asOf) !== 0) throw new Error('专线或统计日期不正确');
     const row = db.prepare(`SELECT * FROM ${leasedLineSource({ kpiMode })} WHERE id = ?`).get(id);
     if (!row || row.product_status_name !== '停机' || !(row.total_arrears > 0)) throw new Error('该专线已不符合欠费停机条件，请刷新');
@@ -69,7 +96,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
   });
   router.post('/:id/reminder/preview', (req, res) => {
     try {
-      const { report, fingerprint } = reportFor(Number(req.params.id), req.body?.asOf, req.body?.kpiMode);
+      const { report, fingerprint } = reportFor(Number(req.params.id), req.body?.asOf, req.body?.kpiMode, req.body?.kind);
       const id = randomUUID();
       db.prepare("INSERT INTO warning_mail_delivery (id,line_id,actor,fingerprint,report_json,status,created_at) VALUES (?,?,?,?,?,'preview',?)")
         .run(id, report.lineId, currentUser(req)?.username || '', fingerprint, JSON.stringify(report), new Date().toISOString());
@@ -85,7 +112,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     if (delivery.status !== 'preview') return res.status(409).json({ error: '该发送请求已处理或状态待核实，请查看发送记录' });
     if (Date.now() - Date.parse(delivery.created_at) > 15 * 60 * 1000) return res.status(409).json({ error: '报告预览已过期，请重新预览' });
     try {
-      if (reportFor(report.lineId, report.asOf, report.kpiMode).fingerprint !== delivery.fingerprint) return res.status(409).json({ error: '专线或邮箱已变更，请重新预览报告' });
+      if (reportFor(report.lineId, report.asOf, report.kpiMode, report.kind).fingerprint !== delivery.fingerprint) return res.status(409).json({ error: '专线或邮箱已变更，请重新预览报告' });
     } catch (error) { return res.status(409).json({ error: error.message }); }
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -107,7 +134,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare("UPDATE warning_mail_delivery SET status='queued', sent_at=? WHERE id=?").run(sentAt, delivery.id);
-      db.prepare(markUpsertSql).run('remind', delivery.actor, sentAt, report.lineId);
+      writeMarks(kindOf(report.kind), [report.lineId], delivery.actor, sentAt);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); return res.status(500).json({ error: '邮件已提交但记录保存失败，请核实邮箱发送记录后再操作' }); }
     res.json({ queued: true, recipient: report.recipient, sentAt });
@@ -132,12 +159,56 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     return { added: row.added, cancelled: row.cancelled, net: row.added - row.cancelled };
   }
 
+  // The same for lines in service that owe: one message per manager, the longest owing first.
+  function arrearsDigests(kpiMode) {
+    const scope = String(kpiMode ?? '1');
+    const asOf = arrears.asOf();
+    const cc = mail.defaultCc();
+    const emails = new Map(db.prepare('SELECT manager_key, email FROM warning_mail_contact').all().map((row) => [row.manager_key, row.email]));
+    const byManager = new Map();
+    let withoutManager = 0;
+    for (const row of arrears.rows({ kpiMode: scope })) {
+      if (row.mark === 'ignore') continue;
+      if (!row.manager_name?.trim()) { withoutManager += 1; continue; }
+      const key = managerKey(row);
+      if (!byManager.has(key)) byManager.set(key, { key, manager: row.manager_name.trim(), lines: [] });
+      byManager.get(key).lines.push(row);
+    }
+    const reports = [...byManager.values()].map(({ key, manager, lines }) => {
+      const levels = Object.fromEntries(Object.keys(arrearsLevels).map((level) => [level, lines.filter((line) => line.level === level).length]));
+      const total = lines.reduce((sum, line) => sum + Math.round(line.total_arrears * 100), 0) / 100;
+      const stopping = lines.filter((line) => line.status === '停机执行中').length;
+      return sealed({
+        kind: 'arrears', managerKey: key, manager, asOf, kpiMode: scope, recipient: emails.get(key) || '', cc,
+        lineIds: lines.map((line) => line.id), lineCount: lines.length, totalArrears: total, levels,
+        subject: `在用专线欠费催缴｜${manager}｜${lines.length} 条｜${asOf}`,
+        body: [
+          `${manager}，您好：`,
+          '',
+          `按 ${asOf} 导入的台账，您名下有 ${lines.length} 条专线仍在使用但已欠费，合计 ${amount(total)} 元，请联系客户催缴。`,
+          `欠费约合月资费：${Object.entries(arrearsLevels).filter(([level]) => levels[level] > 0).map(([level, label]) => `${label} ${levels[level]} 条`).join('，')}。`,
+          ...(stopping ? [`其中 ${stopping} 条正在执行停机，请优先处理。`] : []),
+          '',
+          ...lines.flatMap((line, index) => [
+            `${index + 1}. ${line.group_name || '-'}（集团编码 ${line.group_code || '-'}）`,
+            `   集团产品编码 ${line.group_product_code || '-'}｜${line.product_name || '-'}｜产品账户 ${line.group_product_account_id || '-'}`,
+            `   ${line.status}，欠费 ${amount(line.total_arrears)} 元${line.monthly_fee > 0 ? `，月资费 ${amount(line.monthly_fee)} 元，约合 ${line.months} 个月` : ''}`,
+            ''
+          ]),
+          '请核实欠费原因并尽快催缴，避免停机和销户。已标记“忽略”的专线未列入。'
+        ].join('\n')
+      });
+    }).sort((a, b) => b.report.totalArrears - a.report.totalArrears || a.report.manager.localeCompare(b.report.manager, 'zh-CN'));
+    return { reports, withoutManager };
+  }
+
   /**
    * One report per manager who has arrears lines not marked 忽略, as of a date. A manager with no
    * address saved gets a report without a recipient, which cannot be sent. Throws when the date
    * is wrong or the default copy addresses are not configured.
    */
-  function digestReports(asOf, kpiMode) {
+  function digestReports(asOf, kpiMode, kind = 'stopped') {
+    if (kindOf(kind) === 'arrears') return arrearsDigests(kpiMode);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOf)) || stoppedDays(asOf, asOf) !== 0) throw new Error('统计日期不正确');
     const scope = String(kpiMode ?? '1');
     const source = leasedLineSource({ kpiMode: scope });
@@ -200,7 +271,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
   // Building the reports sends nothing: each one waits, briefly, to be sent on its own.
   router.post('/digest/preview', (req, res) => {
     try {
-      const { reports, withoutManager } = digestReports(req.body?.asOf, req.body?.kpiMode);
+      const { reports, withoutManager } = digestReports(req.body?.asOf, req.body?.kpiMode, req.body?.kind);
       const actor = currentUser(req)?.username || '';
       const now = new Date().toISOString();
       const insert = db.prepare("INSERT INTO warning_mail_digest (id, manager_key, manager_name, actor, fingerprint, report_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'preview', ?)");
@@ -215,7 +286,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
         const { lineIds, ...shown } = report;
         return { id, ...shown, problem: !report.recipient ? '未设置邮箱' : sent ? '相同内容已发送过' : '' };
       });
-      res.json({ asOf: req.body.asOf, cc: reports[0]?.report.cc ?? mail.defaultCc(), withoutManager, managers,
+      res.json({ asOf: reports[0]?.report.asOf ?? req.body.asOf, cc: reports[0]?.report.cc ?? mail.defaultCc(), withoutManager, managers,
         fillLink: fillLinks ? { days: digestLinkDays, scopes: digestLinkScopes.map((key) => fillLinks.scopeLabels[key]), base: fillLinks.base(''), openOutside: fillLinks.openOutside?.() ?? false } : null });
     } catch (error) { res.status(400).json({ error: error.message }); }
   });
@@ -228,7 +299,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     if (delivery.status !== 'preview') return res.status(409).json({ error: '该发送请求已处理或状态待核实，请查看发送记录' });
     if (Date.now() - Date.parse(delivery.created_at) > 15 * 60 * 1000) return res.status(409).json({ error: '汇总预览已过期，请重新生成' });
     try {
-      const current = digestReports(report.asOf, report.kpiMode).reports.find((item) => item.report.managerKey === report.managerKey);
+      const current = digestReports(report.asOf, report.kpiMode, report.kind).reports.find((item) => item.report.managerKey === report.managerKey);
       if (current?.fingerprint !== delivery.fingerprint) return res.status(409).json({ error: '专线、标注或邮箱已变更，请重新生成汇总' });
     } catch (error) { return res.status(409).json({ error: error.message }); }
     db.exec('BEGIN IMMEDIATE');
@@ -278,11 +349,10 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     db.exec('BEGIN IMMEDIATE');
     try {
       db.prepare("UPDATE warning_mail_digest SET status = 'queued', sent_at = ? WHERE id = ?").run(sentAt, delivery.id);
-      const mark = db.prepare(markUpsertSql);
-      for (const lineId of report.lineIds) mark.run('remind', delivery.actor, sentAt, lineId);
+      writeMarks(kindOf(report.kind), report.lineIds, delivery.actor, sentAt);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); return res.status(500).json({ error: '邮件已提交但记录保存失败，请核实邮箱发送记录后再操作' }); }
-    if (link) fillLinks.sent(link.id, report.recipient, { username: delivery.actor, source: requestSource(req), via: '欠费预警汇总' });
+    if (link) fillLinks.sent(link.id, report.recipient, { username: delivery.actor, source: requestSource(req), via: kindOf(report.kind) === 'arrears' ? '在用欠费催缴汇总' : '欠费预警汇总' });
     res.json({ queued: true, recipient: report.recipient, sentAt, lineIds: report.lineIds, withLink: Boolean(link) });
   });
 
@@ -290,7 +360,7 @@ export function createWarningMailRouter({ db, leasedLineSource, currentUser, sto
     const rows = db.prepare("SELECT id, manager_name, status, created_at, sent_at, error, report_json FROM warning_mail_digest WHERE status <> 'preview' ORDER BY created_at DESC LIMIT 30").all();
     res.json(rows.map(({ report_json, ...row }) => {
       const report = JSON.parse(report_json);
-      return { ...row, recipient: report.recipient, lineCount: report.lineCount, asOf: report.asOf };
+      return { ...row, kind: report.kind || 'stopped', recipient: report.recipient, lineCount: report.lineCount, asOf: report.asOf };
     }));
   });
   return router;

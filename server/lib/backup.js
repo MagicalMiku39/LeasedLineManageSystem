@@ -20,6 +20,7 @@ export const backupReasons = {
   'revenue-import': { label: '导入集团收入报表前', keep: 10 },
   'contract-import': { label: '导入合同台账前', keep: 10 },
   weekly: { label: '每周自动', keep: 12 },
+  daily: { label: '每日异地备份', keep: 7 },
   manual: { label: '手动', keep: 10 },
   'before-restore': { label: '回退前', keep: 10 }
 };
@@ -42,6 +43,8 @@ export const restoreScopes = {
       ['ledger_import_summary', '导入净增记录'],
       ['change_log', '手工修改记录'],
       ['line_warning_mark', '预警标记'],
+      ['line_arrears_mark', '欠费催缴标注'],
+      ['line_zero_check', '零出账核查'],
       ['kpi_forecast', 'KPI 预计任务'],
       ['kpi_forecast_match', 'KPI 落地确认'],
       ['kpi_forecast_progress', 'KPI 进展记录'],

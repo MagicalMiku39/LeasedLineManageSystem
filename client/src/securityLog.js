@@ -29,6 +29,8 @@ export const securityEventLabels = {
   backup_downloaded: '下载备份',
   backup_deleted: '删除备份',
   backup_restored: '回退数据',
+  offsite_changed: '修改异地备份',
+  offsite_key_viewed: '查看恢复密钥',
   share_created: '生成填报链接',
   share_revoked: '作废填报链接',
   share_submitted: '通过链接填报',

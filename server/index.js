@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { db, dbPath, nowIso } from './lib/db.js';
 import { createBackupRouter, createBackupService } from './lib/backup.js';
@@ -27,6 +27,7 @@ import {
 import XLSX from './lib/xlsx.js';
 import { createRevenueRouter } from './lib/revenue.js';
 import { createWarningsRouter } from './lib/warnings.js';
+import { createArrearsRouter } from './lib/arrears.js';
 import { createContractsRouter } from './lib/contracts.js';
 import { createKpiRouter } from './lib/kpi.js';
 import { createStrategicRouter } from './lib/strategic.js';
@@ -36,10 +37,12 @@ import { createExtensionRouter } from './lib/extension.js';
 import { createFillPort, securityHeaders } from './lib/fill-port.js';
 import { createAccessControl } from './lib/access-control.js';
 import { createWorkbenchRouter } from './lib/workbench.js';
+import { createZeroBillingRouter } from './lib/zero-billing.js';
 import { clientCertPaths, createClientCertListener, requestSource } from './lib/client-cert.js';
 import { readClientCertSettings } from './lib/client-cert-admin.js';
 import { createClientCertRouter } from './lib/client-cert-router.js';
 import { logSecurityEvent, securityLogHandler, securitySummaryHandler } from './lib/security-log.js';
+import { createOffsiteRouter, createOffsiteService } from './lib/offsite.js';
 import { createPageRoutes } from './lib/pages.js';
 import {
   authStatus,
@@ -112,6 +115,9 @@ export function syncLedgerStatus(database = db) {
 const resynced = syncLedgerStatus();
 if (resynced) console.log(`台账状态 brought back to the report status on ${resynced} line(s)`);
 const backups = createBackupService({ db, dbPath });
+// Its connection, keys and recovery key live beside the database, never in it: a backup must not
+// carry the key that opens it.
+const offsite = createOffsiteService({ backups, dir: process.env.OFFSITE_DIR || join(dirname(dbPath), 'offsite') });
 
 const maxLedgerUploadMb = 32;
 const upload = multer({ dest: uploadDir, limits: { fileSize: maxLedgerUploadMb * 1024 * 1024, files: 1 } });
@@ -589,6 +595,7 @@ app.post('/api/import', receiveLedgerFile, async (req, res) => {
 
   try {
     const result = importExcel(req.file.path, fileName);
+    arrearsRouter.afterImport();
     res.json({ ...result, forecastSuggestions: kpiRouter.countSuggestions(), backup: backup?.name ?? null, backupError });
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -1232,7 +1239,20 @@ const revenueRouter = createRevenueRouter({
 app.use('/api/revenue', revenueRouter);
 const extensionRouter = createExtensionRouter({ db, currentUser });
 app.use('/api/extensions', extensionRouter);
-app.use('/api/warnings', createWarningsRouter({ db, leasedLineSource, currentUser, fillLinks: shareService.forMail }));
+const arrearsRouter = createArrearsRouter({ db, leasedLineSource, currentUser });
+app.use('/api/arrears', arrearsRouter);
+app.use('/api/warnings', createWarningsRouter({ db, leasedLineSource, currentUser, fillLinks: shareService.forMail, arrears: arrearsRouter }));
+const zeroBillingRouter = createZeroBillingRouter({
+  db, leasedLineSource, currentUser, asOf: arrearsRouter.asOf,
+  // Each group's 专线收入 in the latest imported report.
+  groupRevenue: (query) => {
+    const month = [...revenueRouter.months()].sort().at(-1);
+    if (!month) return null;
+    const { groups } = revenueRouter.summary({ month, kpiMode: query?.kpiMode ?? '1' });
+    return { month, byGroup: new Map(groups.map((group) => [group.groupCode, group.lineRevenue])) };
+  }
+});
+app.use('/api/zero-billing', zeroBillingRouter);
 const clientCertFiles = clientCertPaths();
 const clientCertListener = createClientCertListener({ app, paths: clientCertFiles });
 app.use('/api/settings/client-certs', createClientCertRouter({
@@ -1257,6 +1277,7 @@ app.use('/api/settings/backups', createBackupRouter({
   // Lines and contracts roll back apart: afterwards the lines' contract fields follow the matches again.
   afterRestore: (scope) => { if (scope === 'ledger' || scope === 'contracts') contractsRouter.syncAll(); }
 }));
+app.use('/api/settings/offsite', createOffsiteRouter({ offsite, currentUser, verifyCode: verifyUserCode, logEvent: logSecurityEvent }));
 const kpiRouter = createKpiRouter({
   db,
   leasedLineSource,
@@ -1283,9 +1304,9 @@ app.use('/api/groups', createGroupsRouter({
   arpu: (query) => revenueRouter.arpu(query),
   beforeReplace: (req, fileName) => backups.create('group-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
 }));
-app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, repairName: repairMojibake }));
+app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, arrears: arrearsRouter, zeroBilling: zeroBillingRouter, repairName: repairMojibake }));
 // 专线经营月报: one month as a Word report and an Excel workbook.
-app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter }));
+app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter, arrears: arrearsRouter }));
 
 // The built pages; any other address, page or API, answers 404 instead of falling back to the home page.
 app.use(createPageRoutes({ distDir, compress: compressAssets(distDir) }));
@@ -1312,6 +1333,7 @@ function startFillPort(tls) {
 export function startServer() {
 backups.startWeekly();
 contractsRouter.startDaily();
+offsite.startDaily();
 if (httpsEnabled) {
   const httpsOptions = httpsPfxFile
     ? { pfx: readFileSync(httpsPfxFile), passphrase: httpsPfxPassphrase }

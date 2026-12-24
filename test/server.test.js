@@ -3150,7 +3150,7 @@ test('the monthly report gives the month in Word and Excel from the same figures
   line('0MRL1', '正常在用', '月报经理甲', '2031-03-05');
   line('MRL2', '正常在用', '月报经理甲', '2031-03-20', null, 800);
   line('MRL3', '正式销户', '月报经理乙', '2030-05-01', '2031-03-10', 600);
-  line('MRL4', '正常在用', '月报经理乙', '2031-02-10');
+  line('MRL4', '正常在用', '月报经理乙', '2031-02-10', null, 1000, 3000);
   line('MRL5', '停机', '月报经理乙', '2025-01-01', '2026-01-01', 500, 1234.5);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([
@@ -3170,7 +3170,7 @@ test('the monthly report gives the month in Word and Excel from the same figures
   assert.equal(excel.status, 200);
   assert.match(decodeURIComponent(excel.headers.get('content-disposition')), /专线经营月报-2031-03-全部产品\.xlsx/);
   const workbook = XLSX.read(Buffer.from(await excel.arrayBuffer()));
-  assert.deepEqual(workbook.SheetNames, ['概览', '客户经理', '本月新增', '本月销户', '集团收入', '收入异动', '欠费预警']);
+  assert.deepEqual(workbook.SheetNames, ['概览', '客户经理', '本月新增', '本月销户', '集团收入', '收入异动', '欠费预警', '在用欠费']);
   const rows = (name) => XLSX.utils.sheet_to_json(workbook.Sheets[name]);
   const mine = (list) => list.filter((row) => String(row.集团编码 ?? '').startsWith('MR') || String(row.客户经理 ?? '').startsWith('月报'));
   assert.deepEqual(mine(rows('本月新增')).map((row) => row.集团产品编码).sort(), ['0MRL1', 'MRL2']);
@@ -3183,6 +3183,7 @@ test('the monthly report gives the month in Word and Excel from the same figures
   const revenueRow = rows('集团收入').find((row) => row.集团编码 === 'MR001');
   assert.deepEqual([revenueRow.本月信息化收入, revenueRow.上月收入, revenueRow.较上月, revenueRow.环比], [3000, 4000, -1000, '-25%']);
   assert.ok(mine(rows('欠费预警')).some((row) => row.集团产品编码 === 'MRL5' && row.预警等级 === '待销户（满 180 天）'));
+  assert.deepEqual(mine(rows('在用欠费')).map((row) => [row.集团产品编码, row.总欠费, row.约合月数, row.催缴]), [['MRL4', 3000, 3, '待催缴']]);
 
   // The points are worked out from the figures, and say nothing the data does not hold.
   const overviewText = XLSX.utils.sheet_to_json(workbook.Sheets['概览'], { header: 1 }).flat().join('\n');
@@ -3543,6 +3544,295 @@ test('合同台账: read from its own template, matched by hand, reminded by end
   } finally {
     db.exec("DELETE FROM contract; DELETE FROM contract_import; DELETE FROM change_log WHERE leased_line_id IN (SELECT id FROM leased_line WHERE group_product_code LIKE '990000000000_'); DELETE FROM leased_line WHERE group_product_code LIKE '990000000000_'");
   }
+});
+
+test('在用欠费催缴: lines in service that owe, in months of their fee, marked at what they owe, mailed like the warnings', async (t) => {
+  const { arrearsLevel } = await import('../server/lib/arrears.js');
+  const { agentMail } = await import('../server/lib/agent-mail.js');
+  assert.deepEqual([6, 5.99, 3, 1, 0.5, null].map(arrearsLevel), ['m6', 'm3', 'm3', 'm1', 'm0', 'none']);
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, manager_name, manager_job_no, product_name, product_status_name, ledger_status, package_fee, actual_monthly_fee, total_arrears, status_time, updated_at)
+    VALUES (?, ?, ?, '催缴经理', 'CJ1', ?, ?, ?, ?, ?, ?, '2025-01-01', ?)`);
+  const add = (group, code, status, fee, arrears, actual = null, product = '互联网专线') => Number(insert.run(group, `集团${group}`, code, product, status, status, fee, actual, arrears, nowIso()).lastInsertRowid);
+  const year = add('AR1', 'ARL1', '正常在用', 590, 7080);
+  const three = add('AR1', 'ARL2', '正常在用', 100, 600, 200); // the actual fee comes first
+  const stopping = add('AR2', 'ARL3', '停机执行中', 0, 50);
+  add('AR2', 'ARL4', '停机', 100, 500); // the warning page's
+  add('AR2', 'ARL5', '正常在用', 100, 0);
+  add('AR2', 'ARL6', '正常在用', 100, 100, null, '非KPI产品');
+  const list = async (kpiMode = '1') => (await (await request(`/api/arrears?kpiMode=${kpiMode}`)).json()).rows.filter((row) => row.group_code?.startsWith('AR'));
+  const byCode = async () => Object.fromEntries((await list()).map((row) => [row.group_product_code, row]));
+  const mark = (ids, value) => request('/api/arrears', { method: 'PATCH', body: { ids, mark: value } });
+  const sent = [];
+  t.mock.method(agentMail, 'send', async (message) => { sent.push(message); return { queued: true }; });
+  t.mock.method(agentMail, 'defaultCc', () => ['cc@example.com']);
+  try {
+    assert.equal((await request('/api/arrears', {}, false)).status, 401);
+    assert.deepEqual((await list()).map((row) => [row.group_product_code, row.months, row.level, row.mark]), [
+      ['ARL1', 12, 'm6', 'unmarked'], ['ARL2', 3, 'm3', 'unmarked'], ['ARL3', null, 'none', 'unmarked']
+    ]);
+    assert.equal((await list('0')).length, 4, 'every product without the KPI switch');
+
+    // All or none; only lines that owe now.
+    assert.equal((await mark([], 'remind')).status, 400);
+    assert.equal((await mark([year], 'paid')).status, 400);
+    assert.equal((await mark([year, 99999999], 'remind')).status, 409);
+    assert.equal((await byCode()).ARL1.mark, 'unmarked');
+    assert.equal((await mark([year, three], 'remind')).status, 200);
+    assert.equal((await mark([stopping], 'ignore')).status, 200);
+    assert.deepEqual(Object.values(await byCode()).map((row) => row.mark), ['remind', 'remind', 'ignore']);
+
+    // Owing more, a line is to be chased again; after paying in part, any increase counts from there.
+    const router = (await import('../server/lib/arrears.js')).createArrearsRouter({ db, leasedLineSource: serverModule.leasedLineSource, currentUser: () => null });
+    const owe = (code, amount) => { db.prepare('UPDATE leased_line SET total_arrears = ? WHERE group_product_code = ?').run(amount, code); router.afterImport(); };
+    owe('ARL1', 7670);
+    assert.deepEqual([(await byCode()).ARL1.mark, (await byCode()).ARL1.raised, (await byCode()).ARL1.last_mark], ['unmarked', 590, 'remind']);
+    owe('ARL2', 200);
+    assert.equal((await byCode()).ARL2.mark, 'remind');
+    owe('ARL2', 400);
+    assert.equal((await byCode()).ARL2.mark, 'unmarked');
+    // Paid up, then owing again: nothing is left of the old mark.
+    owe('ARL3', 0);
+    owe('ARL3', 10);
+    assert.deepEqual([(await byCode()).ARL3.mark, (await byCode()).ARL3.last_mark], ['unmarked', null]);
+
+    // The home page and the monthly report count the same lines.
+    const home = (await (await request('/api/workbench?kpiMode=1')).json()).arrears;
+    assert.equal(home.lines, (await (await request('/api/arrears?kpiMode=1')).json()).rows.length);
+
+    // One line's mail, previewed and sent through the same checks as a warning.
+    const preview = (id) => request(`/api/warnings/${id}/reminder/preview`, { method: 'POST', body: { kind: 'arrears', kpiMode: '1' } });
+    assert.match((await (await preview(year)).json()).error, /请先在客户经理邮箱设置中填写/);
+    await request('/api/warnings/mail/contacts', { method: 'PUT', body: { key: 'job:CJ1', email: 'chase@example.com' } });
+    const one = await (await preview(year)).json();
+    assert.match(one.subject, /^在用专线欠费催缴｜集团AR1｜/);
+    assert.match(one.body, /总欠费：7,670\.00 元\n月资费：590\.00 元，欠费约合 13 个月/);
+    assert.equal(sent.length, 0, 'a preview sends nothing');
+    // The debt changed since the preview: it has to be looked at again.
+    owe('ARL1', 8260);
+    assert.equal((await request(`/api/warnings/${year}/reminder`, { method: 'POST', body: { previewId: one.id } })).status, 409);
+    const fresh = await (await preview(year)).json();
+    assert.equal((await request(`/api/warnings/${year}/reminder`, { method: 'POST', body: { previewId: fresh.id } })).status, 200);
+    assert.deepEqual([sent.length, sent[0].recipient, (await byCode()).ARL1.mark], [1, 'chase@example.com', 'remind']);
+    assert.equal(db.prepare('SELECT 1 FROM line_warning_mark WHERE line_id = ?').get(year), undefined, 'the warning page has its own marks');
+
+    // One summary per manager, without what is ignored; the stopped lines are in the other one.
+    await mark([three], 'ignore');
+    const digest = await (await request('/api/warnings/digest/preview', { method: 'POST', body: { kind: 'arrears', kpiMode: '1' } })).json();
+    const mine = digest.managers.find((item) => item.manager === '催缴经理');
+    assert.deepEqual([mine.lineCount, mine.totalArrears, mine.levels.m6, mine.levels.none], [2, 8270, 1, 1]);
+    assert.match(mine.body, /其中 1 条正在执行停机，请优先处理/);
+    assert.ok(!mine.body.includes('ARL2') && !mine.body.includes('ARL4'));
+    assert.equal((await request(`/api/warnings/digest/${mine.id}/send`, { method: 'POST', body: {} })).status, 200);
+    assert.deepEqual([sent.length, (await byCode()).ARL3.mark, (await byCode()).ARL2.mark], [2, 'remind', 'ignore']);
+    assert.equal((await (await request('/api/warnings/digest/history')).json())[0].kind, 'arrears');
+    const stopped = await (await request('/api/warnings/digest/preview', { method: 'POST', body: { asOf: '2026-10-23', kpiMode: '1' } })).json();
+    assert.ok(stopped.managers.find((item) => item.manager === '催缴经理').body.includes('ARL4'));
+  } finally {
+    db.exec("DELETE FROM warning_mail_digest WHERE manager_name = '催缴经理'; DELETE FROM warning_mail_delivery WHERE line_id IN (SELECT id FROM leased_line WHERE group_product_code LIKE 'ARL_'); DELETE FROM warning_mail_contact WHERE manager_key = 'job:CJ1'; DELETE FROM leased_line WHERE group_product_code LIKE 'ARL_'");
+  }
+});
+
+test('零出账核查: lines in service with a fee that billed nothing for half a year, checked by hand', async () => {
+  const { createZeroBillingRouter, halfYearBefore } = await import('../server/lib/zero-billing.js');
+  assert.deepEqual(['2026-12-24', '2026-03-15', '2026-08-31'].map(halfYearBefore), ['2026-06-24', '2025-09-15', '2026-02-28']);
+  const insert = db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, manager_name, product_name, product_status_name, ledger_status, package_fee, is_zero_billing_recent_6m, start_time, updated_at)
+    VALUES ('ZB1', '零账集团', ?, '零账经理', '互联网专线', ?, ?, ?, ?, ?, ?)`);
+  const add = (code, fee, zero = '是', start = '2020-01-01 00:00:00', status = '正常在用') => insert.run(code, status, status, fee, zero, start, nowIso());
+  add('ZBL1', 300);
+  add('ZBL2', 0);
+  add('ZBL3', 200, '是', '2030-01-01 00:00:00');
+  add('ZBL4', 100, '否');
+  add('ZBL5', 100, '是', '2020-01-01 00:00:00', '停机');
+  const list = async () => (await (await request('/api/zero-billing')).json()).rows.filter((row) => row.group_code === 'ZB1');
+  const check = (id, body) => request(`/api/zero-billing/${id}`, { method: 'PATCH', body });
+  try {
+    assert.equal((await request('/api/zero-billing', {}, false)).status, 401);
+    const rows = await list();
+    assert.deepEqual(rows.map((row) => [row.group_product_code, row.suspect, row.result]), [['ZBL1', true, 'unchecked'], ['ZBL3', false, 'unchecked'], ['ZBL2', false, 'unchecked']]);
+    const before = (await (await request('/api/workbench')).json()).zeroBilling;
+    assert.ok(before.unchecked >= 1);
+    const id = rows[0].id;
+    assert.equal((await check(id, { result: 'maybe' })).status, 400);
+    assert.equal((await check(id, { result: 'normal', note: 'x'.repeat(201) })).status, 400);
+    assert.equal((await check(99999999, { result: 'normal' })).status, 404);
+    const saved = await (await check(id, { result: 'missing', note: '已报账务' })).json();
+    assert.deepEqual([saved.result, saved.note, Boolean(saved.checked_by)], ['missing', '已报账务', true]);
+    let home = (await (await request('/api/workbench')).json()).zeroBilling;
+    assert.deepEqual([home.unchecked, home.open], [before.unchecked - 1, before.open], 'found unbilled, it is still open');
+    await check(id, { result: 'normal', note: '合并出账' });
+    home = (await (await request('/api/workbench')).json()).zeroBilling;
+    assert.deepEqual([home.open, home.monthlyFee], [before.open - 1, before.monthlyFee - 300]);
+    await check(id, { result: 'unchecked' });
+    assert.deepEqual([(await list())[0].result, (await list())[0].note], ['unchecked', null]);
+    // With a revenue report, each line says whether its group was billed for lines at all.
+    const router = createZeroBillingRouter({ db, leasedLineSource: serverModule.leasedLineSource, currentUser: () => null, asOf: () => '2026-12-24', groupRevenue: () => ({ month: '2026-11', byGroup: new Map([['ZB1', 1234.5]]) }) });
+    const app = express();
+    app.use('/z', router);
+    const own = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => own.once('listening', resolve));
+    const body = await (await fetch(`http://127.0.0.1:${own.address().port}/z`)).json();
+    own.close();
+    own.closeAllConnections();
+    assert.deepEqual([body.revenueMonth, body.rows.find((row) => row.group_product_code === 'ZBL1').group_line_revenue], ['2026-11', 1234.5]);
+  } finally {
+    db.exec("DELETE FROM leased_line WHERE group_code = 'ZB1'");
+  }
+});
+
+test('异地备份: sealed, sent under a temporary name, checked, thinned out, brought back and opened; nightly with retries', async () => {
+  const { OffsiteError, checkConnection, createOffsiteService, explain, fingerprintOf, parseListing } = await import('../server/lib/offsite.js');
+  const { decryptFile, encryptFile, generateRecoveryKey, readRecoveryKey } = await import('../server/lib/offsite-crypto.js');
+  const { createBackupService } = await import('../server/lib/backup.js');
+  const { copyFileSync, existsSync, renameSync, statSync } = await import('node:fs');
+
+  // Sealing: the key is needed, and any change to the file is noticed.
+  const key = generateRecoveryKey();
+  assert.match(key, /^([2-9A-HJ-NP-Z]{4}-){7}[2-9A-HJ-NP-Z]{4}$/);
+  assert.equal(readRecoveryKey(` ${key.toLowerCase().replaceAll('-', ' ')} `), key.replaceAll('-', ''));
+  assert.equal(readRecoveryKey('ABCD'), null);
+  const file = (name) => join(tempDir, `seal-${name}`);
+  for (const [name, content] of [['big', crypto.randomBytes(300000)], ['empty', Buffer.alloc(0)]]) {
+    writeFileSync(file(name), content);
+    await encryptFile(file(name), file(`${name}.enc`), key);
+    await decryptFile(file(`${name}.enc`), file(`${name}.out`), key);
+    assert.deepEqual(readFileSync(file(`${name}.out`)), content);
+  }
+  assert.equal(readFileSync(file('big.enc')).includes(readFileSync(file('big')).subarray(0, 32)), false);
+  await assert.rejects(decryptFile(file('big.enc'), file('wrong'), generateRecoveryKey()), /恢复密钥不对/);
+  const bent = readFileSync(file('big.enc'));
+  bent[1000] ^= 1;
+  writeFileSync(file('bent.enc'), bent);
+  await assert.rejects(decryptFile(file('bent.enc'), file('bent'), key), /文件已损坏/);
+  assert.equal(existsSync(file('bent')), false, 'nothing half-opened is left');
+  await assert.rejects(decryptFile(file('big'), file('bent'), key), /不是本系统的异地备份/);
+
+  // Nothing typed can become an option or a command.
+  const good = { host: '10.0.0.8', port: 22, user: 'ledger-backup', dir: 'backups/ledger/', keep: 30 };
+  assert.deepEqual(checkConnection(good), { ...good, dir: 'backups/ledger' });
+  for (const bad of [{ host: '-oProxyCommand=x' }, { host: 'a b' }, { host: 'localhost' }, { host: '127.0.0.1' }, { port: 0 }, { user: '-l' }, { user: 'a;b' }, { dir: '../x' }, { dir: 'a\nrm x' }, { dir: 'a b' }, { keep: 1 }]) {
+    assert.throws(() => checkConnection({ ...good, ...bad }), OffsiteError, JSON.stringify(bad));
+  }
+  assert.deepEqual(parseListing('sftp> ls -l\ndrwx------    2 1001 1001  4096 Dec 24 02:00 old\n-rw-------    ? 1001     1001        26 Dec 24 02:00 a.enc\n-rw-r--r-- 1 u g 7 Dec 24 2025 b.enc\n'), [{ name: 'a.enc', size: 26 }, { name: 'b.enc', size: 7 }]);
+  assert.match(explain('u@h: Permission denied (publickey).'), /拒绝了登录/);
+  assert.match(explain('Host key verification failed.\nConnection closed'), /指纹/);
+  assert.match(explain('ssh: connect to host h port 22: Connection refused'), /拒绝连接/);
+
+  // The other server, played by a folder that takes the same SFTP commands.
+  const remote = join(tempDir, 'offsite-remote');
+  mkdirSync(remote);
+  const fault = { next: null, cut: false };
+  const scripts = [];
+  const transport = {
+    scan: async () => ({ type: 'ssh-ed25519', key: Buffer.alloc(51, 7).toString('base64') }),
+    keygen: async (path) => { writeFileSync(path, 'private'); writeFileSync(`${path}.pub`, 'ssh-ed25519 AAAA leased-line-backup\n'); },
+    sftp: async (_settings, { cwd }, commands) => {
+      scripts.push(commands);
+      if (fault.next) { const message = fault.next; fault.next = null; throw new OffsiteError(message); }
+      let at = remote;
+      let out = '';
+      for (const line of commands) {
+        const quiet = line.startsWith('-');
+        const [verb, a, b] = line.replace(/^-/, '').split(' ');
+        try {
+          if (verb === 'mkdir') mkdirSync(join(remote, a));
+          else if (verb === 'cd') at = join(remote, a);
+          else if (verb === 'put') { copyFileSync(join(cwd, a), join(at, b)); if (fault.cut) writeFileSync(join(at, b), 'short'); }
+          else if (verb === 'get') copyFileSync(join(at, a), join(cwd, b));
+          else if (verb === 'rename') renameSync(join(at, a), join(at, b));
+          else if (verb === 'rm') { if (a.includes('*')) readdirSync(at).filter((name) => name.endsWith('.part')).forEach((name) => rmSync(join(at, name))); else rmSync(join(at, a)); }
+          else if (verb === 'ls') out += readdirSync(at).map((name) => `-rw-------    1 1001 1001 ${statSync(join(at, name)).size} Dec 24 02:00 ${name}\n`).join('');
+          else throw new Error(`unknown ${verb}`);
+        } catch (error) { if (!quiet) throw new OffsiteError(error.message); }
+      }
+      return out;
+    }
+  };
+  let clock = new Date('2026-12-24T10:00:00Z'); // 18:00 in Beijing
+  const now = () => clock;
+  const backups = createBackupService({ db, dbPath: process.env.LEDGER_DB_PATH, dir: join(tempDir, 'offsite-local'), now });
+  const dir = join(tempDir, 'offsite-settings');
+  const offsite = createOffsiteService({ backups, dir, transport, now, log: { error: () => {} } });
+  const kept = () => readdirSync(join(remote, 'backups/ledger')).sort();
+
+  assert.deepEqual([offsite.status().configured, offsite.due(), offsite.alert()], [false, false, null]);
+  await assert.rejects(offsite.save({ ...good, keep: 3 }), /指纹/);
+  const hostKey = await offsite.scan('10.0.0.8', 22);
+  assert.match(fingerprintOf(hostKey.key), /^SHA256:[A-Za-z0-9+/]{43}$/);
+  const saved = await offsite.save({ ...good, keep: 3, hostKey });
+  assert.equal(saved.created, true);
+  assert.equal(JSON.stringify(offsite.status()).includes(saved.recoveryKey), false, 'the page is not told the recovery key unasked');
+  assert.match(offsite.status().publicKey, /^ssh-ed25519 /);
+  assert.equal(offsite.due(), false, 'off until turned on');
+
+  // Turning it on tries the connection first.
+  fault.next = '对方服务器拒绝了登录';
+  await assert.rejects(offsite.setEnabled(true), /拒绝了登录/);
+  assert.equal(offsite.status().settings.enabled, false);
+  await offsite.setEnabled(true);
+  assert.deepEqual(kept(), [], 'the test leaves nothing behind');
+  assert.equal(offsite.due(), true);
+
+  // One night: sealed, whole, brought back and opened.
+  await offsite.start('upload', offsite.nightly);
+  const lines = db.prepare('SELECT COUNT(*) AS n FROM leased_line').get().n;
+  let { state } = offsite.status();
+  assert.deepEqual([kept().length, kept()[0], state.verifiedName, state.verifiedLines, state.error], [1, state.name, state.name, lines, null]);
+  assert.equal(readFileSync(join(remote, 'backups/ledger', state.name)).subarray(0, 8).toString(), 'LLOFFS01');
+  assert.deepEqual(readdirSync(dir).sort(), ['config.json', 'id_ed25519', 'id_ed25519.pub', 'known_hosts', 'state.json'], 'no copies left on this side');
+  const put = scripts.find((commands) => commands.some((line) => line.startsWith('put ledger-')));
+  assert.ok(put.findIndex((line) => line.startsWith('put')) < put.findIndex((line) => line.startsWith('rename')));
+
+  // Once a day, from two in the morning; three are kept, the oldest go, other files are left alone.
+  writeFileSync(join(remote, 'backups/ledger', 'someone-else.txt'), 'x');
+  assert.equal(offsite.due(), false);
+  clock = new Date('2026-12-24T17:30:00Z'); // 01:30 the next day
+  assert.equal(offsite.due(), false);
+  for (const day of ['24T18:30', '25T18:30', '26T18:30']) {
+    clock = new Date(`2026-12-${day}:00Z`);
+    assert.equal(offsite.due(), true, day);
+    await offsite.start('upload', offsite.nightly);
+  }
+  assert.equal(kept().filter((name) => name.endsWith('.enc')).length, 3);
+  assert.ok(kept().includes('someone-else.txt') && !kept().includes(state.name));
+
+  // A transfer cut short does not count, and is tried again two hours later.
+  clock = new Date('2026-12-27T18:30:00Z');
+  fault.cut = true;
+  await assert.rejects(offsite.start('upload', offsite.upload), /大小不对/);
+  fault.cut = false;
+  assert.equal(offsite.due(), false);
+  clock = new Date('2026-12-27T20:31:00Z');
+  assert.equal(offsite.due(), true);
+  assert.equal(offsite.alert(), null, 'one failed night is not worth a notice yet');
+  clock = new Date('2026-12-28T20:31:00Z');
+  assert.match(offsite.alert(), /异地备份已超过 2 天没有成功：传到对方服务器的文件大小不对/);
+  await offsite.start('upload', offsite.upload);
+  assert.equal(offsite.alert(), null);
+
+  // A copy that will not open is said so. Two jobs never run at once.
+  const newest = offsite.status().state.name;
+  writeFileSync(join(remote, 'backups/ledger', newest), 'LLOFFS01 damaged beyond use, but long enough to have a tag at its end');
+  await assert.rejects(offsite.start('verify', offsite.verify), /文件已损坏/);
+  assert.match(offsite.alert(), /取回检查没有通过/);
+  const slow = offsite.start('upload', () => new Promise((resolve) => { setTimeout(resolve, 20); }));
+  assert.throws(() => offsite.start('verify', offsite.verify), /正在进行/);
+  await slow;
+
+  // Another server has to be compared and tried anew; the recovery key stays, for the older copies.
+  await assert.rejects(offsite.save({ ...good, host: '10.0.0.9', keep: 3 }), /指纹/);
+  const moved = await offsite.save({ ...good, host: '10.0.0.9', keep: 3, hostKey });
+  assert.deepEqual([moved.created, moved.recoveryKey, offsite.status().settings.enabled, offsite.status().state.name], [false, saved.recoveryKey, false, undefined]);
+
+  // Over HTTP: signed in, and with the code where it matters.
+  assert.equal((await request('/api/settings/offsite', {}, false)).status, 401);
+  const shown = await (await request('/api/settings/offsite')).json();
+  assert.equal(shown.configured, false);
+  assert.deepEqual(await (await request('/api/settings/offsite/alert')).json(), { text: null });
+  assert.equal((await request('/api/settings/offsite', { method: 'PUT', body: { ...good, host: '-x' } })).status, 400);
+  assert.equal((await request('/api/settings/offsite', { method: 'PUT', body: { ...good, hostKey, code: '000000' } })).status, 403);
+  assert.equal((await request('/api/settings/offsite/enabled', { method: 'POST', body: { enabled: true, code: '000000' } })).status, 403);
+  assert.equal((await request('/api/settings/offsite/recovery-key', { method: 'POST', body: { code: '000000' } })).status, 403);
+  assert.equal((await request('/api/settings/offsite/run', { method: 'POST', body: {} })).status, 400);
 });
 
 test('logout invalidates the session cookie', async () => {

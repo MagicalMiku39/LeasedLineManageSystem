@@ -2,7 +2,7 @@ import React, { useEffect, useImperativeHandle, useState } from 'react';
 import { ArrowRight, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
 import { apiBase, isAbort, requestJson } from './api.js';
 import { saveFile } from './saveFile.js';
-import { beijingMonth } from './utils.js';
+import { beijingMonth, money } from './utils.js';
 import { ProgressMeter } from './charts.jsx';
 import { DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
 import { changeTypes, dataFreshness } from './ledgerChanges.js';
@@ -226,6 +226,20 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
                   detail={Object.entries(levelLabels).map(([key, label]) => `${label} ${data.warnings.byLevel[key]}`).join(' · ')}
                   action="去处理"
                   onAction={() => onNavigate({ view: 'operations', section: 'warnings' })}
+                />
+                <TodoRow
+                  title="在用专线欠费待催缴"
+                  count={data.arrears.unmarked}
+                  detail={data.arrears.lines ? `共欠费 ${money(data.arrears.total)} 元 · 约合 3 个月以上 ${data.arrears.byLevel.m6 + data.arrears.byLevel.m3} 条 · 停机执行中 ${data.arrears.stopping} 条` : '没有欠费的在用专线'}
+                  action="去催缴"
+                  onAction={() => onNavigate({ view: 'operations', section: 'arrears' })}
+                />
+                <TodoRow
+                  title="零出账专线待核查"
+                  count={data.zeroBilling.unchecked}
+                  detail={`有资费、开通满半年，最近半年出账为 0${data.zeroBilling.open ? ` · 待处理月资费 ${money(data.zeroBilling.monthlyFee)} 元` : ''}`}
+                  action="去核查"
+                  onAction={() => onNavigate({ view: 'operations', section: 'zero' })}
                 />
                 <TodoRow
                   title="合同 90 天内到期"

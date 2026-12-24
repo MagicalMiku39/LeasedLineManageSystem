@@ -50,7 +50,15 @@ export function WarningMailSettings({ onClose }) {
   </section>;
 }
 
-export function WarningMailDialog({ row, asOf, kpiMode, onClose, onQueued, onConfigure }) {
+// What differs between the two kinds of message: lines stopped for arrears, and lines in service that owe.
+const kinds = {
+  stopped: { title: '欠费预警报告', digest: '汇总发送欠费预警', day: '统计日期', mark: '提醒', none: '没有需要提醒的欠费停机专线。', label: '停机预警',
+    levels: [['cancel', '待销户', 'cancel'], ['red', '红色', 'red'], ['yellow', '黄色', 'yellow'], ['green', '绿色', 'green']] },
+  arrears: { title: '欠费催缴邮件', digest: '汇总发送欠费催缴', day: '数据日期', mark: '已催缴', none: '没有需要催缴的在用专线。', label: '在用催缴',
+    levels: [['m6', '6 个月及以上', 'cancel'], ['m3', '3–6 个月', 'red'], ['m1', '1–3 个月', 'yellow'], ['m0', '不足 1 个月', 'green'], ['none', '没有月资费', 'none']] }
+};
+
+export function WarningMailDialog({ row, asOf, kpiMode, kind = 'stopped', onClose, onQueued, onConfigure }) {
   const dialog = useRef(null);
   const [preview, setPreview] = useState(null);
   const [history, setHistory] = useState([]);
@@ -61,10 +69,10 @@ export function WarningMailDialog({ row, asOf, kpiMode, onClose, onQueued, onCon
   useEffect(() => {
     dialog.current.showModal();
     const controller = new AbortController();
-    request(`/${row.id}/reminder/preview`, { ...json({ asOf, kpiMode: kpiMode ? '1' : '0' }), signal: controller.signal }).then(setPreview).catch((err) => { if (err.name !== 'AbortError') setError(err.message); });
+    request(`/${row.id}/reminder/preview`, { ...json({ asOf, kind, kpiMode: kpiMode ? '1' : '0' }), signal: controller.signal }).then(setPreview).catch((err) => { if (err.name !== 'AbortError') setError(err.message); });
     request(`/${row.id}/mail-history`, { signal: controller.signal }).then(setHistory).catch((err) => { if (err.name !== 'AbortError') setHistoryError('发送记录读取失败'); });
     return () => controller.abort();
-  }, [row.id, asOf, kpiMode]);
+  }, [row.id, asOf, kpiMode, kind]);
   async function send() {
     setSending(true); setAttempted(true); setError('');
     try {
@@ -75,7 +83,7 @@ export function WarningMailDialog({ row, asOf, kpiMode, onClose, onQueued, onCon
     finally { setSending(false); }
   }
   return <dialog ref={dialog} className="warning-mail-dialog" onCancel={(event) => { if (sending) event.preventDefault(); else onClose(); }} aria-labelledby="warning-mail-dialog-title">
-    <div className="warning-mail-title"><h3 id="warning-mail-dialog-title">欠费预警报告</h3><button title="关闭报告" disabled={sending} onClick={onClose}><X size={18} /></button></div>
+    <div className="warning-mail-title"><h3 id="warning-mail-dialog-title">{kinds[kind].title}</h3><button title="关闭报告" disabled={sending} onClick={onClose}><X size={18} /></button></div>
     {preview ? <><dl><dt>收件人</dt><dd>{preview.manager} &lt;{preview.recipient}&gt;</dd><dt>抄送</dt><dd>{preview.cc?.join('；') || '—'}</dd><dt>主题</dt><dd>{preview.subject}</dd></dl><pre className="warning-mail-body">{preview.body}</pre></> : !error && <p>正在生成报告…</p>}
     {error && <p className="operations-error" role="alert">{error}</p>}
     {history.length > 0 && <details className="warning-mail-history"><summary>最近发送记录</summary>{history.map((item) => <p key={item.id}>{new Date(item.sent_at || item.created_at).toLocaleString('zh-CN')} · {statusLabels[item.status] || item.status} · {item.recipient}{item.error ? ` · ${item.error}` : ''}</p>)}</details>}
@@ -84,7 +92,6 @@ export function WarningMailDialog({ row, asOf, kpiMode, onClose, onQueued, onCon
   </dialog>;
 }
 
-const digestLevels = [['cancel', '待销户'], ['red', '红色'], ['yellow', '黄色'], ['green', '绿色']];
 const yuan = (value) => Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /**
@@ -92,7 +99,7 @@ const yuan = (value) => Number(value || 0).toLocaleString('zh-CN', { minimumFrac
  * per line. Nothing goes out until the chosen managers are confirmed; each is sent on its own
  * and reports its own result.
  */
-export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigure }) {
+export function WarningDigestDialog({ asOf, kpiMode, kind = 'stopped', onClose, onSent, onConfigure }) {
   const dialog = useRef(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -107,13 +114,14 @@ export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigur
   useEffect(() => {
     dialog.current.showModal();
     const controller = new AbortController();
-    request('/digest/preview', { ...json({ asOf, kpiMode: kpiMode ? '1' : '0' }), signal: controller.signal })
+    request('/digest/preview', { ...json({ asOf, kind, kpiMode: kpiMode ? '1' : '0' }), signal: controller.signal })
       .then((value) => { setData(value); setChosen(new Set(value.managers.filter((item) => item.id).map((item) => item.id))); })
       .catch((err) => { if (err.name !== 'AbortError') setError(err.message); });
     request('/digest/history', { signal: controller.signal }).then(setHistory).catch(() => {});
     return () => controller.abort();
-  }, [asOf, kpiMode]);
+  }, [asOf, kpiMode, kind]);
 
+  const words = kinds[kind];
   const managers = data?.managers || [];
   const sendable = managers.filter((item) => item.id && !results[item.id]);
   const picked = sendable.filter((item) => chosen.has(item.id));
@@ -145,8 +153,8 @@ export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigur
   }
 
   return <dialog ref={dialog} className="warning-mail-dialog warning-digest-dialog" onCancel={(event) => { if (sending) event.preventDefault(); else onClose(); }} aria-labelledby="warning-digest-title">
-    <div className="warning-mail-title"><h3 id="warning-digest-title">汇总发送欠费预警</h3><button title="关闭" disabled={sending} onClick={onClose}><X size={18} /></button></div>
-    <p className="operations-rule">统计日期 {asOf} · 发送后这些专线标为“提醒”</p>
+    <div className="warning-mail-title"><h3 id="warning-digest-title">{words.digest}</h3><button title="关闭" disabled={sending} onClick={onClose}><X size={18} /></button></div>
+    <p className="operations-rule">{words.day} {asOf} · 发送后这些专线标为“{words.mark}”</p>
     {data && <p className="operations-rule">抄送：{data.cc?.join('；') || '—'}{data.withoutManager > 0 ? ` · 另有 ${data.withoutManager} 条专线没有客户经理，未列入` : ''}</p>}
     {data?.fillLink && managers.length > 0 && (
       <label className="warning-digest-link">
@@ -159,7 +167,7 @@ export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigur
     )}
     {error && <p className="operations-error" role="alert">{error}</p>}
     {!data && !error && <p>正在生成汇总…</p>}
-    {data && managers.length === 0 && <p>没有需要提醒的欠费停机专线。</p>}
+    {data && managers.length === 0 && <p>{words.none}</p>}
     {managers.length > 0 && (
       <ul className="warning-digest-list">
         {managers.map((item) => {
@@ -174,7 +182,7 @@ export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigur
                 </div>
                 <div className="warning-digest-what">
                   <span>{item.lineCount} 条 · 欠费 {yuan(item.totalArrears)} 元</span>
-                  <small>{digestLevels.filter(([key]) => item.levels[key] > 0).map(([key, label]) => <span key={key} className={`operations-level-${key}`}>{label} {item.levels[key]}</span>)}</small>
+                  <small>{words.levels.filter(([key]) => item.levels[key] > 0).map(([key, label, tone]) => <span key={key} className={`operations-level-${tone}`}>{label} {item.levels[key]}</span>)}</small>
                 </div>
                 <div className="warning-digest-state">
                   {result?.state === 'queued' && <span className="operations-level-green">已提交发送</span>}
@@ -190,7 +198,7 @@ export function WarningDigestDialog({ asOf, kpiMode, onClose, onSent, onConfigur
         })}
       </ul>
     )}
-    {history.length > 0 && <details className="warning-mail-history"><summary>最近汇总发送记录</summary>{history.map((item) => <p key={item.id}>{new Date(item.sent_at || item.created_at).toLocaleString('zh-CN')} · {item.manager_name} · {item.lineCount} 条 · {statusLabels[item.status] || item.status} · {item.recipient}{item.error ? ` · ${item.error}` : ''}</p>)}</details>}
+    {history.length > 0 && <details className="warning-mail-history"><summary>最近汇总发送记录</summary>{history.map((item) => <p key={item.id}>{new Date(item.sent_at || item.created_at).toLocaleString('zh-CN')} · {kinds[item.kind]?.label} · {item.manager_name} · {item.lineCount} 条 · {statusLabels[item.status] || item.status} · {item.recipient}{item.error ? ` · ${item.error}` : ''}</p>)}</details>}
     <div className="warning-mail-footer">
       <button disabled={sending} onClick={onConfigure}>设置收件邮箱</button>
       {finished && sendable.length === 0

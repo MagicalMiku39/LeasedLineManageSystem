@@ -3,6 +3,7 @@ import XLSX from './xlsx.js';
 import { addedStatuses, cancelledStatuses, stoppedStatus } from './ledger-rules.js';
 import { inServiceAtMonthEnd } from './revenue-report.js';
 import { stoppedDays, warningLevel } from './warnings.js';
+import { arrearsLevels } from './arrears.js';
 import { bullet, documentBuffer, heading, paragraph, table, title } from './docx.js';
 
 /**
@@ -50,7 +51,7 @@ const percent = (value) => (value === null || value === undefined ? '—' : `${(
 const signed = (value) => (value > 0 ? `+${value}` : String(value));
 const signedYuan = (value) => (value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${yuan(value)}`);
 
-export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strategic, now = () => new Date() }) {
+export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strategic, arrears = null, now = () => new Date() }) {
   function lineCounts(source, from, to) {
     const count = (column, statuses) => db.prepare(
       `SELECT COUNT(*) AS n FROM ${source} WHERE ${column} >= ? AND ${column} < ? AND ${statusName} IN (${marks(statuses)})`
@@ -184,6 +185,8 @@ export function createMonthlyReport({ db, leasedLineSource, kpi, revenue, strate
       scale: { thisMonth, lastMonth, yearToDate, stopped, inService },
       kpi: kpiPart, managers, revenue: revenuePart, yearArpu,
       warnings: { asOf, rows: warningRows, byLevel, arrears: Math.round(warningRows.reduce((sum, row) => sum + row.total_arrears, 0) * 100) / 100 },
+      // Lines in service that owe, as the ledger has them now.
+      arrears: arrears && { asOf: arrears.asOf(), rows: arrears.rows({ kpiMode: kpiMode ? '1' : '0' }), summary: arrears.summary({ kpiMode: kpiMode ? '1' : '0' }) },
       strategic: strategic.summary({ kpiMode: kpiMode ? '1' : '0' }),
       added: detail('start_time', addedStatuses),
       cancelled: detail('status_time', cancelledStatuses)
@@ -245,6 +248,10 @@ export function highlights(data) {
   const warn = data.warnings;
   if (warn.rows.length) points.push(`停机且有欠费的专线 ${warn.rows.length} 条，合计欠费 ${yuan(warn.arrears)} 元；其中满 180 天待销户 ${warn.byLevel.cancel.count} 条。`);
   else points.push('目前没有停机且有欠费的专线。');
+  if (data.arrears?.summary.lines) {
+    const owing = data.arrears.summary;
+    points.push(`仍在使用但已欠费的专线 ${owing.lines} 条，涉及 ${owing.groups} 个集团，合计欠费 ${yuan(owing.total)} 元；其中约合 3 个月及以上资费 ${owing.byLevel.m6 + owing.byLevel.m3} 条${owing.stopping ? `，正在执行停机 ${owing.stopping} 条` : ''}（按 ${data.arrears.asOf} 导入的台账）。`);
+  }
   const s = data.strategic;
   if (s.total) points.push(`战客集团 ${s.total} 个，已渗透 ${s.penetrated} 个，渗透率 ${percent(s.penetrationRate)}；已流失 ${s.lost} 个，未渗透 ${s.untouched} 个（当前）。`);
   return points;
@@ -320,6 +327,14 @@ export function reportDocument(data) {
       [...Object.entries(levelLabels).map(([level, label]) => [label, String(data.warnings.byLevel[level].count), yuan(data.warnings.byLevel[level].arrears)]),
         ['合计', String(data.warnings.rows.length), yuan(data.warnings.arrears)]]
     ),
+    ...(data.arrears?.summary.lines ? [
+      heading('在用专线欠费', 2),
+      table(
+        [{ label: '欠费约合' }, { label: '条数', align: 'right' }, { label: '欠费合计（元）', align: 'right' }],
+        [...Object.entries(arrearsLevels).filter(([level]) => data.arrears.summary.byLevel[level] > 0).map(([level, label]) => [label, String(data.arrears.summary.byLevel[level]), yuan(data.arrears.rows.filter((row) => row.level === level).reduce((sum, row) => sum + row.total_arrears, 0))]),
+          ['合计', String(data.arrears.summary.lines), yuan(data.arrears.summary.total)]]
+      )
+    ] : []),
     heading('六、战客专线渗透（当前）'),
     data.strategic.total
       ? table(
@@ -400,6 +415,14 @@ export function reportWorkbook(data) {
     集团编码: row.group_code ?? '', 集团名称: row.group_name ?? '', 集团产品编码: row.group_product_code ?? '', 产品名称: row.product_name ?? '',
     客户经理: row.manager_name ?? '', 状态时间: row.status_time ?? '', 停机天数: row.days, 预警等级: levelLabels[row.level], 总欠费: row.total_arrears
   })), '欠费预警', [14, 28, 16, 14, 10, 20, 10, 18, 10]);
+
+  if (data.arrears) {
+    sheet(data.arrears.rows.map((row) => ({
+      集团编码: row.group_code ?? '', 集团名称: row.group_name ?? '', 集团产品编码: row.group_product_code ?? '', 产品名称: row.product_name ?? '',
+      客户经理: row.manager_name ?? '', 状态: row.status, 总欠费: row.total_arrears, 月资费: row.monthly_fee || '', 约合月数: row.months ?? '',
+      催缴: { remind: '已催缴', ignore: '忽略', unmarked: '待催缴' }[row.mark]
+    })), '在用欠费', [14, 28, 16, 14, 10, 12, 12, 10, 10, 10]);
+  }
 
   // Codes stay text, so leading zeros survive.
   for (const name of book.SheetNames) {

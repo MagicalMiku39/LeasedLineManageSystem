@@ -13,6 +13,7 @@
 .operations-level-yellow { color: #866000; }
 .operations-level-red { color: #bc2935; }
 .operations-level-cancel { color: #a11928; font-weight: 700; }
+.operations-level-none { color: #6e6e73; }
 .operations-risk { display: inline-block; border-radius: 4px; padding: 5px 8px; background: #edf7f0; }
 .operations-risk.operations-level-yellow { background: #fff5cf; }
 .operations-risk.operations-level-red { background: #ffeded; }
@@ -35,6 +36,7 @@
 .operations-group-cell .operations-link { display: block; height: auto; min-height: 0; text-align: left; font: inherit; line-height: inherit; white-space: normal; }
 .operations-stack-cell { line-height: 1.45; }
 .operations-group-cell small, .operations-stack-cell small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+.operations-group-cell small.ext-missing, .operations-stack-cell small.ext-missing { color: #a04e12; }
 .operations-table-wrap .operations-actions-cell { position: sticky; right: 0; z-index: 1; background: var(--surface); border-left: 1px solid var(--rule); }
 .operations-table-wrap thead .operations-actions-cell { z-index: 2; }
 .operations-row-actions { display: flex; gap: 6px; }

@@ -476,3 +476,21 @@
 .settings-backup-scroll .settings-row-actions button {
   padding: 0 8px;
 }
+
+/* ---------- 异地备份 ---------- */
+.offsite-facts { grid-template-columns: 84px minmax(0, 1fr); }
+.offsite-step { margin-top: 16px; }
+.offsite-step > p { margin: 0 0 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.offsite-copy { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.offsite-copy > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.offsite-copy > div > span:first-child { flex: 1; min-width: 0; font-weight: 500; }
+.offsite-copy > div .subtle { margin: 0; }
+.offsite-copy button { height: 28px; padding: 0 10px; font-size: 12px; }
+.offsite-copy pre { margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.offsite-check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 13px; }
+.offsite-check input { flex: none; width: 16px; height: 16px; margin: 0; }
+.offsite-key { margin-bottom: 16px; padding: 14px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.offsite-key .offsite-copy { background: var(--surface); }
+.offsite-key .offsite-copy pre { font-size: 14px; }
+.offsite-key p { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
+.offsite-key .settings-actions { margin-top: 10px; }

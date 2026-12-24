@@ -58,6 +58,8 @@ function App() {
   const [notice, setNotice] = useState(null);
   // What went wrong since the last login (failed logins, odd use of fill links); hidden once seen.
   const [securityAlert, setSecurityAlert] = useState(null);
+  // Said on every page when copies to the other server have stopped arriving.
+  const [offsiteAlert, setOffsiteAlert] = useState('');
   // An expired session sends the user back to the login form instead of showing stale data.
   const handleUnauthorized = useCallback(() => setAuth((current) => ({ ...current, loading: false, configured: true, user: null, error: '' })), []);
 
@@ -145,6 +147,22 @@ function App() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [signedIn]);
+
+  useEffect(() => {
+    if (!signedIn) {
+      setOffsiteAlert('');
+      return undefined;
+    }
+    let cancelled = false;
+    requestJson('/settings/offsite/alert').then(({ text }) => { if (!cancelled) setOffsiteAlert(text || ''); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [signedIn]);
+
+  function openBackupSettings() {
+    try { localStorage.setItem(settingsCategoryKey, 'backup'); } catch { /* The settings page then opens on its first category. */ }
+    setOffsiteAlert('');
+    selectView('settings');
+  }
 
   function dismissSecurityAlert() {
     try { localStorage.setItem(securitySeenKey, String(securityAlert?.latestId || 0)); } catch { /* See above. */ }
@@ -465,6 +483,10 @@ function App() {
       <NoticeBar
         notice={securityAlert && { tone: 'error', text: securityAlert.text, action: { label: '查看安全日志', run: openSecurityLog } }}
         onClose={dismissSecurityAlert}
+      />
+      <NoticeBar
+        notice={offsiteAlert ? { tone: 'error', text: offsiteAlert, action: { label: '查看异地备份', run: openBackupSettings } } : null}
+        onClose={() => setOffsiteAlert('')}
       />
       <NoticeBar notice={notice} onClose={() => setNotice(null)} />
 
