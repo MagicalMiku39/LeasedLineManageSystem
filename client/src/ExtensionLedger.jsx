@@ -1,7 +1,9 @@
 import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { History, Mail, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
+import { isAbort, jsonBody, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
 import { InlineError } from './components/Feedback.jsx';
+import { saveFromServer } from './saveFile.js';
 import { beijingTime, money } from './utils.js';
 import './operations.css';
 
@@ -68,7 +70,7 @@ function RecordForm({ form, setForm, disabled }) {
         </label>
         <label>
           出账月份
-          <input type="month" value={form.billing_month} disabled={disabled} onChange={set('billing_month')} />
+          <DateInput type="month" value={form.billing_month} disabled={disabled} onChange={set('billing_month')} />
         </label>
         <p className="subtle ext-note kpi-edit-wide">
           出账金额在出账月份一次性出完，除税（6%）后计入该集团当月的{form.line_type || '专线'}收入{form.billing_amount !== '' && Number.isFinite(Number(form.billing_amount)) ? `：${money(Number(form.billing_amount) / 1.06)} 元` : ''}。
@@ -380,7 +382,7 @@ function EditDialog({ row, onClose, onSaved }) {
  * 专线延伸台账: extension-service projects, entered from their filing mails. The figures come
  * from the mail; the product code, product account and downstream unit are filled in later.
  */
-export default function ExtensionLedger({ ref, refreshToken, tabs }) {
+export default function ExtensionLedger({ ref, refreshToken }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState({ loading: true, data: null, error: '' });
   const [importing, setImporting] = useState(false);
@@ -416,7 +418,8 @@ export default function ExtensionLedger({ ref, refreshToken, tabs }) {
     openImport: () => setImporting(true),
     exportData: () => {
       const only = filtered ? `?ids=${rows.map((row) => row.id).join(',')}` : '';
-      window.location.href = `${apiBase}/extensions/export/xlsx${only}`;
+      saveFromServer(`/extensions/export/xlsx${only}`, '专线延伸台账.xlsx')
+        .catch((failure) => setError(`导出失败：${failure.message}`));
     }
   }), [filtered, rows]);
 
@@ -432,14 +435,7 @@ export default function ExtensionLedger({ ref, refreshToken, tabs }) {
   }
 
   return (
-    <main className="page ext-page">
-      {tabs}
-      <section className="operations-heading">
-        <div>
-          <h2>专线延伸台账</h2>
-        </div>
-        <button type="button" className="primary" onClick={() => setImporting(true)}><Mail size={16} /> 录入项目</button>
-      </section>
+    <main className="page ext-page" aria-label="专线延伸台账">
       {state.error && <p role="alert" className="operations-error">{state.error}</p>}
       {error && <p role="alert" className="operations-error">{error}</p>}
       {data && (
@@ -451,7 +447,7 @@ export default function ExtensionLedger({ ref, refreshToken, tabs }) {
         </section>
       )}
       <div className="operations-filters">
-        <label className="operations-search"><Search size={17} /><input aria-label="搜索延伸台账" placeholder="集团、编码、客户经理、交付商或产品编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+        <label className="operations-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索延伸台账" placeholder="集团、编码、客户经理、交付商或产品编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
         <label>客户经理<select value={manager} onChange={(event) => setManager(event.target.value)}><option value="">全部</option>{(data?.managers || []).map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
         <label className="ext-check"><input type="checkbox" checked={onlyIncomplete} onChange={(event) => setOnlyIncomplete(event.target.checked)} /> 只看待补充</label>
         <span>{state.loading ? '加载中' : `${rows.length} 条`}</span>

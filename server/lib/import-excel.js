@@ -67,7 +67,11 @@ function createUpdateStatement() {
   };
 }
 
-export function importExcel(filePath, fileName) {
+const reportEvery = 500;
+
+/** `onProgress` hears which step it is at and, while writing, how many rows are done. */
+export function importExcel(filePath, fileName, onProgress = () => {}) {
+  onProgress({ stage: 'reading' });
   const workbook = XLSX.readFile(filePath, { cellDates: true });
   const sheetName = workbook.SheetNames[0];
   const sheet = workbook.Sheets[sheetName];
@@ -103,9 +107,11 @@ export function importExcel(filePath, fileName) {
      VALUES (?, ?, ?, ?, ?)`
   );
 
-  db.exec('BEGIN');
+  // Taken for writing at once: another connection's change in between would otherwise end it.
+  db.exec('BEGIN IMMEDIATE');
   try {
     rows.forEach((row, index) => {
+      if (index % reportEvery === 0) onProgress({ stage: 'writing', done: index, total: rows.length });
       const excelRowNumber = index + 2;
       try {
         const record = rowToRecord(row);
@@ -147,6 +153,7 @@ export function importExcel(filePath, fileName) {
         log.run(batchId, excelRowNumber, 'failed', error.message, null);
       }
     });
+    onProgress({ stage: 'finishing' });
     // In the previous report but not this one. The line itself stays as it was.
     if (previousBatchId) {
       const absent = db.prepare(

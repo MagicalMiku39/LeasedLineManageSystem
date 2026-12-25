@@ -22,14 +22,15 @@ export const emptyFilters = {
 };
 
 // money: true marks amount columns (right-aligned, two decimals). Codes stay text to keep leading zeros.
+// clip: true cuts a long text at the column's width; the full text shows on hover.
 export const tableColumns = [
   { key: 'group_code', label: '集团编码', defaultVisible: true },
-  { key: 'group_name', label: '集团名称', defaultVisible: true },
+  { key: 'group_name', label: '集团名称', defaultVisible: true, clip: true },
   { key: 'node_code', label: '归属节点', defaultVisible: false },
   { key: 'node_name', label: '节点名称', defaultVisible: false },
   { key: 'region_name', label: '归属区分', defaultVisible: true },
   { key: 'group_product_code', label: '集团产品编码', defaultVisible: true },
-  { key: 'group_user_name', label: '专线名称', defaultVisible: true },
+  { key: 'group_user_name', label: '专线名称', defaultVisible: true, clip: true },
   { key: 'group_product_account_id', label: '集团产品账户ID', defaultVisible: false },
   { key: 'payment_method', label: '付费方式', defaultVisible: false },
   { key: 'payment_method_name', label: '付费方式名称', defaultVisible: false },
@@ -56,12 +57,12 @@ export const tableColumns = [
   { key: 'bandwidth', label: '专线带宽', defaultVisible: true },
   { key: 'is_zero_billing_recent_6m', label: '最近半年是否出账为0', defaultVisible: false },
   { key: 'package_code', label: '活动套餐', defaultVisible: false },
-  { key: 'package_name', label: '活动套餐名称', defaultVisible: false },
+  { key: 'package_name', label: '活动套餐名称', defaultVisible: false, clip: true },
   { key: 'package_fee', label: '活动套餐资费', defaultVisible: true, money: true },
   { key: 'package_effective_time', label: '活动套餐生效时间', defaultVisible: false },
   { key: 'package_expire_time', label: '活动套餐失效时间', defaultVisible: false },
-  { key: 'a_end_address', label: 'A端地址', defaultVisible: false },
-  { key: 'z_end_address', label: 'Z端地址', defaultVisible: false },
+  { key: 'a_end_address', label: 'A端地址', defaultVisible: false, clip: true },
+  { key: 'z_end_address', label: 'Z端地址', defaultVisible: false, clip: true },
   { key: 'actual_monthly_fee', label: '实际月资费', defaultVisible: true, money: true },
   { key: 'actual_yearly_fee', label: '实际年资费', defaultVisible: false, money: true },
   { key: 'one_time_fee', label: '单次出账费用', defaultVisible: true, money: true },
@@ -77,7 +78,7 @@ export const tableColumns = [
   { key: 'operation_owner', label: '运维负责人', defaultVisible: false },
   { key: 'business_owner', label: '商务负责人', defaultVisible: false },
   { key: 'project_name', label: '项目归属', defaultVisible: false },
-  { key: 'remark', label: '备注', defaultVisible: false },
+  { key: 'remark', label: '备注', defaultVisible: false, clip: true },
   { key: 'ipv4_address', label: 'IPv4地址', defaultVisible: false },
   { key: 'ipv4_mask', label: 'IPv4子网掩码', defaultVisible: false },
   { key: 'ipv4_gateway', label: 'IPv4网关', defaultVisible: false },
@@ -133,12 +134,21 @@ export const fieldLabels = {
 
 export const advancedFilterKeys = ['groupCode', 'groupProductCode', 'bandwidth', 'zeroBilling', 'contractEndFrom', 'contractEndTo', 'statFilter'];
 
-// Clickable statistics. `filter` is the statFilter sent to /api/ledger; '' clears every filter.
+// The dot beside 台账状态: in service, stopped or being stopped, cancelled. Any other status stays grey.
+export function statusTone(status) {
+  const text = String(status || '');
+  if (text === '正常在用') return 'active';
+  if (text.includes('销户')) return 'cancelled';
+  if (text.startsWith('停机')) return 'stopped';
+  return 'other';
+}
+
+// Clickable statistics. `period` adds the quarter and year totals of the same count under it. `filter` is the statFilter sent to /api/ledger; '' clears every filter.
 export const statCards = [
   { filter: '', label: '专线总数', field: 'total' },
   { filter: 'active', label: '正常在用', field: 'active' },
   { filter: 'cancelled', label: '已销户', field: 'cancelled' },
-  { filter: 'addedInMonth', label: '本月新增', field: 'addedInMonth' },
-  { filter: 'cancelledInMonth', label: '本月销户', field: 'cancelledInMonth' },
+  { filter: 'addedInMonth', label: '本月新增', field: 'addedInMonth', period: { quarter: 'addedInCurrentQuarter', year: 'addedInCurrentYear', tone: 'period-added' } },
+  { filter: 'cancelledInMonth', label: '本月销户', field: 'cancelledInMonth', period: { quarter: 'cancelledInCurrentQuarter', year: 'cancelledInCurrentYear', tone: 'period-cancelled' } },
   { filter: 'stoppedInMonth', label: '本月停机', field: 'stoppedInMonth' }
 ];

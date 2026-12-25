@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError, requestJson } from '../client/src/api.js';
+import { displayDate, inRange, isValidValue, monthDays, parseTyped, shiftDay, shiftMonth } from '../client/src/dates.js';
+import { currentTasks, describeRequest, progressOf, trackRequest, wasAnswered } from '../client/src/progress.js';
 import { forecastState, kpiManagerRows } from '../client/src/kpiRows.js';
 import { changeSummaryText, dataFreshness } from '../client/src/ledgerChanges.js';
 import { describeSource, isAlertEvent } from '../client/src/securityLog.js';
-import { advancedFilterKeys, defaultManagers, defaultVisibleColumns, emptyFilters, tableColumns } from '../client/src/ledger/config.js';
+import { advancedFilterKeys, defaultManagers, defaultVisibleColumns, emptyFilters, statusTone, tableColumns } from '../client/src/ledger/config.js';
 import {
   moveColumn,
   normalizeColumnOrder,
@@ -154,6 +156,74 @@ test('codes stay text columns and amounts are the only money columns', () => {
   }
   // The lettered product code (pg.dt.zx…) is kept in the data but never offered as a column.
   assert.equal(tableColumns.some((column) => column.key === 'product_code'), false);
+});
+
+test('the status dot tells in service, stopped and cancelled lines apart', () => {
+  assert.equal(statusTone('正常在用'), 'active');
+  for (const status of ['停机', '停机执行中']) assert.equal(statusTone(status), 'stopped');
+  for (const status of ['欠费销户', '正式销户', '销户(订单处理中)', '销户（订单处理中）']) assert.equal(statusTone(status), 'cancelled');
+  for (const status of ['临时生成资料', '', null, undefined]) assert.equal(statusTone(status), 'other');
+});
+
+test('dates are read however they are typed, and only real ones count', () => {
+  for (const text of ['2026-12-05', '2026-12-5', '2026/12/05', '2026.12.5', '2026年12月5日', ' 20261205 ']) assert.equal(parseTyped('date', text), '2026-12-05', text);
+  for (const text of ['2026-12', '202612', '2026年12月', '2026/12']) assert.equal(parseTyped('month', text), '2026-12', text);
+  for (const text of ['', '2026-02-30', '2026-13-01', '12-05', '20261', 'abc', '0026-01-01']) assert.equal(parseTyped('date', text), null, text);
+  assert.deepEqual([isValidValue('date', '2028-02-29'), isValidValue('date', '2027-02-29'), isValidValue('month', '2026-00')], [true, false, false]);
+  assert.deepEqual([displayDate('month', '2026-03'), displayDate('date', '2026-03-09'), displayDate('date', '待定'), displayDate('month', '')], ['2026年3月', '2026-03-09', '待定', '']);
+
+  assert.deepEqual([shiftDay('2026-12-31', 1), shiftDay('2026-03-01', -1), shiftMonth('2026-12', 1), shiftMonth('2027-01-31', 1), shiftMonth('2026-03-15', -12)], ['2027-01-01', '2026-02-28', '2027-01', '2027-02-28', '2025-03-15']);
+  const days = monthDays('2026-12'); // begins on a Tuesday
+  assert.deepEqual([days.length, days[0], days[1], days.filter((item) => !item.outside).length], [42, { value: '2026-11-30', day: 30, outside: true }, { value: '2026-12-01', day: 1, outside: false }, 31]);
+  assert.equal(monthDays('2027-02')[0].value, '2027-02-01', 'a month that begins on a Monday begins the panel');
+  assert.deepEqual([inRange('2026-12', '', '2026-11'), inRange('2026-12', '2026-12', '')], [false, true]);
+});
+
+test('progress is counted where it can be, otherwise judged by the last time, and never says done early', (t) => {
+  const store = new Map();
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } });
+  t.after(() => { if (before) Object.defineProperty(globalThis, 'localStorage', before); else delete globalThis.localStorage; });
+
+  assert.deepEqual(describeRequest('/groups/8800000010?kpiMode=1'), { label: '读取集团', key: 'GET /groups/:id' });
+  assert.equal(describeRequest('/import', 'POST').label, '导入台账');
+  assert.equal(describeRequest('/something', 'PUT').label, '保存');
+
+  // A plain request: nothing to go by the first time, the last time after that.
+  let task = trackRequest('/groups?page=1', {}, 0);
+  assert.equal(progressOf(currentTasks()[0], 6000).fraction, null);
+  task.end(true, 10000);
+  assert.deepEqual([currentTasks().length, wasAnswered(task.id)], [0, true]);
+  task = trackRequest('/groups?page=2', {}, 0);
+  const at = (ms) => progressOf(currentTasks()[0], ms);
+  assert.deepEqual([at(5000).fraction, at(5000).estimated, at(5000).lastMs], [0.5, true, 10000]);
+  assert.ok(at(60000).fraction > 0.9 && at(600000).fraction < 1);
+  task.end(false, 20000);
+  assert.equal(wasAnswered(task.id), false);
+
+  // The import: each step has its place, and rows written are counted.
+  const body = new FormData();
+  body.append('file', new Blob(['x'.repeat(2000)]), '日清单.xlsx');
+  task = trackRequest('/import', { method: 'POST', body }, 0);
+  assert.deepEqual([currentTasks()[0].name, currentTasks()[0].step], ['日清单.xlsx', 'upload']);
+  task.update({ done: 1000, total: 2000 }, 500);
+  assert.deepEqual([at(500).fraction, at(500).estimated], [0.025, false]);
+  let highest = 0;
+  for (const [step, ms] of [['backup', 1000], ['reading', 3000], ['writing', 10000], ['finishing', 15000]]) {
+    task.update({ step }, ms);
+    assert.ok(at(ms).fraction >= highest, step);
+    highest = at(ms + 900).fraction;
+  }
+  task.update({ step: 'writing', done: 40000, total: 80000 }, 15000);
+  assert.deepEqual([at(15000).step.label, at(15000).estimated, Math.round(at(15000).fraction * 100)], ['写入台账', false, 80]);
+  task.update({ step: 'finishing' }, 19000);
+  task.end(true, 20000);
+  // Next time the steps take the room they really took: writing ended four fifths of the way.
+  task = trackRequest('/import', { method: 'POST', body }, 0);
+  task.update({ step: 'writing', done: 1, total: 1 }, 100);
+  assert.equal(at(100).lastMs, 20000);
+  assert.ok(at(100).fraction > 0.9 && at(100).fraction < 1);
+  task.end();
 });
 
 test('display helpers print zero, dash missing values and keep codes untouched', () => {

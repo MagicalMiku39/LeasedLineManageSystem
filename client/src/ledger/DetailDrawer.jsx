@@ -1,7 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from '../api.js';
+import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
+import { useLeaving } from '../components/motion.js';
+import { isDateType } from '../dates.js';
 import { changeFieldLabels, changeTypeLabel } from '../ledgerChanges.js';
 import { beijingTime, displayMoney, displayValue, inputValue } from '../utils.js';
 import { batchFields, fieldLabels } from './config.js';
@@ -175,8 +178,29 @@ function ImportHistory({ lineId }) {
   );
 }
 
-export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) {
-  const [form, setForm] = useState(record || {});
+// Slides in with a line and out again once it is closed; the line stays readable on the way out.
+export default function DetailDrawer({ record, ...actions }) {
+  const { shown, leaving } = useLeaving(record);
+  const opener = useRef(null);
+  const open = Boolean(record);
+
+  // Back to the row the drawer was opened from, unless the focus has moved on by then. Read
+  // before the drawer takes the focus for its close button.
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    opener.current = document.activeElement;
+    return () => {
+      if (opener.current?.isConnected && (document.activeElement === document.body || document.activeElement?.closest('.drawer'))) {
+        opener.current.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+
+  return shown ? <LineDrawer record={shown} leaving={leaving} {...actions} /> : null;
+}
+
+function LineDrawer({ record, leaving, onClose, onSaved, onOpenGroup }) {
+  const [form, setForm] = useState(record);
   const [logs, setLogs] = useState([]);
   const [logsState, setLogsState] = useState({ loading: false, error: '', revision: 0 });
   const [saving, setSaving] = useState(false);
@@ -184,16 +208,15 @@ export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) 
   const closeButton = useRef(null);
 
   useEffect(() => {
-    setForm(record || {});
+    setForm(record);
     setSaveError('');
   }, [record]);
 
   useEffect(() => {
-    if (record?.id) closeButton.current?.focus();
-  }, [record?.id]);
+    closeButton.current?.focus({ preventScroll: true });
+  }, [record.id]);
 
   useEffect(() => {
-    if (!record?.id) return undefined;
     const controller = new AbortController();
     setLogsState((current) => ({ ...current, loading: true, error: '' }));
     requestJson(`/ledger/${record.id}/logs`, { signal: controller.signal })
@@ -205,18 +228,16 @@ export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) 
         if (!isAbort(error)) setLogsState((current) => ({ ...current, loading: false, error: error.message }));
       });
     return () => controller.abort();
-  }, [record?.id, logsState.revision]);
+  }, [record.id, logsState.revision]);
 
   useEffect(() => {
-    if (!record) return undefined;
+    if (leaving) return undefined;
     function onKeyDown(event) {
       if (event.key === 'Escape' && !saving) onClose();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [record, saving, onClose]);
-
-  if (!record) return null;
+  }, [leaving, saving, onClose]);
 
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
 
@@ -248,13 +269,15 @@ export default function DetailDrawer({ record, onClose, onSaved, onOpenGroup }) 
     return (
       <label key={key}>
         {label}
-        <input type={type || 'text'} value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} />
+        {isDateType(type)
+          ? <DateInput type={type} value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} />
+          : <input type={type || 'text'} value={inputValue(form[key])} onChange={(e) => update(key, e.target.value)} />}
       </label>
     );
   }
 
   return (
-    <aside className="drawer" aria-label="专线详情">
+    <aside className={`drawer${leaving ? ' leaving' : ''}`} aria-label="专线详情" inert={leaving}>
       <div className="drawer-header">
         <div>
           <p>

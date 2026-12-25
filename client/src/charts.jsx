@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useFirstShow } from './components/motion.js';
 
 // Small hand-drawn charts. Every one sits beside the numbers it draws (a table, a metric, a
 // legend with counts), so a value is never only in a picture. Colors are the CSS tokens under
@@ -37,6 +38,7 @@ const signed = (value) => (value > 0 ? `+${value}` : String(value));
  * still to land. Hover or arrow keys show one month.
  */
 export function KpiTrendChart({ monthly, currentMonth, target, forecastByMonth = {} }) {
+  const first = useFirstShow('kpi-trend');
   const [box, width] = useWidth();
   const [focus, setFocus] = useState(null);
   const height = 236;
@@ -103,7 +105,7 @@ export function KpiTrendChart({ monthly, currentMonth, target, forecastByMonth =
   const focusedForecast = focus && focus > currentMonth ? forecast.find((point) => point.month === focus) : null;
 
   return (
-    <figure className="chart">
+    <figure className={first ? 'chart chart-enter' : 'chart'}>
       <div className="chart-legend" aria-hidden="true">
         <span><i className="chart-key chart-key-actual" />实际累计净增</span>
         <span><i className="chart-key chart-key-reference" />目标进度（全年匀速）</span>
@@ -227,11 +229,12 @@ export function SegmentLegend({ segments, onSelect, selected }) {
  * legend carries the exact figures.
  */
 export function ProgressMeter({ value, forecast = 0, target, valueLabel = '当前净增', forecastLabel = '计入预计' }) {
+  const first = useFirstShow('meter');
   const clamp = (share) => Math.max(0, Math.min(1, share));
   const done = target > 0 ? clamp(value / target) : 0;
   const more = target > 0 && forecast > 0 ? clamp((value + forecast) / target) - done : 0;
   return (
-    <div className="meter-block">
+    <div className={first ? 'meter-block chart-enter' : 'meter-block'}>
       <div className="meter" role="img" aria-label={`${valueLabel} ${value}${forecast ? `，${forecastLabel}后 ${value + forecast}` : ''}，目标 ${target}`}>
         <span className="meter-done" style={{ width: `${done * 100}%` }} />
         {more > 0 && <span className="meter-more" style={{ width: `${more * 100}%` }} />}
@@ -253,20 +256,21 @@ export function ProgressMeter({ value, forecast = 0, target, valueLabel = '当�
 export function GroupedBars({ rows, series, format = String, label }) {
   const max = Math.max(0, ...rows.flatMap((row) => series.map((item) => Math.abs(row.values[item.key] ?? 0))));
   const height = (value) => `${max > 0 ? (Math.abs(value ?? 0) / max) * 100 : 0}%`;
+  const first = useFirstShow(label);
   // Where the periods do not all fit, the view opens on the latest ones.
   const scroller = useRef(null);
   useEffect(() => {
     if (scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth;
   }, [rows.length]);
   return (
-    <figure className="chart grouped-bars" aria-label={label}>
+    <figure className={`chart grouped-bars${first ? ' chart-enter' : ''}`} aria-label={label}>
       <div className="chart-legend">
         {series.map((item) => <span key={item.key}><i className={`grouped-swatch grouped-${item.key}`} />{item.label}</span>)}
       </div>
       <div className="grouped-scroll" ref={scroller} tabIndex={0} role="group" aria-label={`${label}，月份从左到右`}>
         <div className="grouped-columns">
-          {rows.map((row) => (
-            <div key={row.key} className="grouped-column">
+          {rows.map((row, column) => (
+            <div key={row.key} className="grouped-column" style={{ '--column': column }}>
               <span className="grouped-values">
                 {series.map((item, index) => (
                   index === 0
@@ -294,11 +298,12 @@ export function GroupedBars({ rows, series, format = String, label }) {
  * same 0–100% scale, with the shortfall (or lead) against an even pace in words.
  */
 export function PaceCompare({ pace, value, target }) {
+  const first = useFirstShow('pace');
   const done = target > 0 ? Math.max(0, value / target) : 0;
   const behind = pace.expected - value;
   const width = (share) => `${Math.min(1, Math.max(0, share)) * 100}%`;
   return (
-    <div className="pace">
+    <div className={first ? 'pace chart-enter' : 'pace'}>
       <div className="pace-row">
         <span className="pace-label">时间进度</span>
         <span className="pace-track"><i className="pace-time" style={{ width: width(pace.elapsed) }} /></span>

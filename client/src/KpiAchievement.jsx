@@ -1,7 +1,8 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronUp, ListChecks, Pencil, Plus, Search, Undo2, UsersRound } from 'lucide-react';
+import { Archive, ChevronDown, ChevronUp, Pencil, Plus, Search, Undo2 } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import KpiArchive from './KpiArchive.jsx';
 import KpiForecastEdit from './KpiForecastEdit.jsx';
 import KpiProgress from './KpiProgress.jsx';
@@ -479,15 +480,12 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
 
   return (
     <>
-      <section className="operations-heading">
-        <div>
-          <h2>KPI 达成</h2>
-          <p className="operations-rule">
-            {data ? `${data.year} 年度目标净增 ${target} 条 · ${dataFreshness(data.lastImportAt)}` : ''}
-          </p>
-        </div>
-        {data && <KpiYearSwitch years={data.years} thisYear={data.thisYear} value={chosenYear ?? data.thisYear} onChange={chooseYear} />}
-      </section>
+      {data && (
+        <PageSide>
+          <span className="subtle">{dataFreshness(data.lastImportAt)}</span>
+          <KpiYearSwitch years={data.years} thisYear={data.thisYear} value={chosenYear ?? data.thisYear} onChange={chooseYear} />
+        </PageSide>
+      )}
       <InlineError message={error} onRetry={reload} />
       {!loading && leftover.map((item) => (
         <p key={item.year} className="kpi-leftover" role="status">
@@ -625,12 +623,8 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
         <div className="kpi-table-head">
           <h3>客户经理净增</h3>
           <div className="scope-actions" role="group" aria-label="客户经理范围">
-            <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
-              <UsersRound size={15} /> 查看全部客户经理
-            </button>
-            <button type="button" aria-pressed={scope === 'defaults'} onClick={() => setScope('defaults')}>
-              <ListChecks size={15} /> 指定18位客户经理
-            </button>
+            <button type="button" aria-pressed={scope === 'defaults'} onClick={() => setScope('defaults')}>指定18位客户经理</button>
+            <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>全部客户经理</button>
           </div>
         </div>
         <div className="table-scroll kpi-table-scroll">

@@ -1,10 +1,12 @@
 import React, { useEffect, useImperativeHandle, useState } from 'react';
 import { ArrowRight, FileSpreadsheet, FileText, RefreshCw } from 'lucide-react';
-import { apiBase, isAbort, requestJson } from './api.js';
+import { downloadFile, isAbort, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
 import { saveFile } from './saveFile.js';
 import { beijingMonth, money } from './utils.js';
 import { ProgressMeter } from './charts.jsx';
 import { DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import { changeTypes, dataFreshness } from './ledgerChanges.js';
 import { strategicStatuses } from './StrategicCustomers.jsx';
 import './workbench.css';
@@ -126,18 +128,9 @@ function MonthlyReport({ kpiMode }) {
     setError('');
     setDone('');
     try {
-      let response;
-      try {
-        response = await fetch(`${apiBase}/reports/monthly?${new URLSearchParams({ month, format, kpiMode: kpiMode ? '1' : '0' })}`);
-      } catch {
-        throw new Error('无法连接服务，请确认服务正在运行');
-      }
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `生成失败（${response.status}）`);
-      }
+      const { blob } = await downloadFile(`/reports/monthly?${new URLSearchParams({ month, format, kpiMode: kpiMode ? '1' : '0' })}`);
       const name = `专线经营月报-${month}${kpiMode ? '' : '-全部产品'}.${format}`;
-      await saveFile(await response.blob(), name);
+      await saveFile(blob, name);
       setDone(`已导出 ${name}`);
     } catch (failure) {
       setError(failure.message);
@@ -152,7 +145,7 @@ function MonthlyReport({ kpiMode }) {
       <div className="workbench-report-row">
         <label className="month-field">
           报告月份
-          <input type="month" value={month} max={beijingMonth()} onChange={(event) => { setMonth(event.target.value); setDone(''); }} />
+          <DateInput type="month" value={month} max={beijingMonth()} clearable={false} onChange={(event) => { setMonth(event.target.value); setDone(''); }} />
         </label>
         <button type="button" disabled={Boolean(busy) || !month} onClick={() => download('docx')}><FileText size={15} /> {busy === 'docx' ? '正在生成…' : '导出 Word'}</button>
         <button type="button" disabled={Boolean(busy) || !month} onClick={() => download('xlsx')}><FileSpreadsheet size={15} /> {busy === 'xlsx' ? '正在生成…' : '导出 Excel'}</button>
@@ -190,10 +183,7 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
 
   return (
     <div className="revenue-page workbench-page">
-      <div className="rev-context">
-        <span>{latest ? `最近导入：${latest.fileName || '未命名'} · ${dataFreshness(latest.importedAt)}` : data ? '还没有导入过台账' : '正在读取…'}</span>
-        <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span>
-      </div>
+      <PageSide><span className="subtle">{latest ? `最近导入：${latest.fileName || '未命名'} · ${dataFreshness(latest.importedAt)}` : data ? '还没有导入过台账' : '正在读取…'}</span></PageSide>
       {state.error && <Notice error>{state.error}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
       <MonthlyReport kpiMode={kpiMode} />
 
@@ -260,7 +250,7 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
 
             <section className="rev-section">
               <div className="rev-section-heading">
-                <h3>这次导入</h3>
+                <h3>这次导入 <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span></h3>
                 {latest && <span className="rev-caption">新增 {latest.addedRows} 条，更新 {latest.updatedRows} 条，失败 {latest.failedRows} 条</span>}
               </div>
               {latest ? <ImportSummary latest={latest} onNavigate={onNavigate} /> : (

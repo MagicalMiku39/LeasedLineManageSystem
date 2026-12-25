@@ -1,3 +1,5 @@
+import { apiBase, downloadFile } from './api.js';
+
 export const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // The file's bytes as base64, read straight from the Blob: no temporary link to fetch back.
@@ -32,6 +34,19 @@ export async function saveFile(blob, fileName, host = globalThis) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   return 'browser';
+}
+
+/**
+ * Saves a file the server makes, with its progress shown. The Android app fetches it itself
+ * instead: a whole ledger is too large to hand over its bridge.
+ */
+export async function saveFromServer(path, fallbackName, host = globalThis) {
+  if (host.LedgerApp) {
+    host.location.href = `${apiBase}${path}`;
+    return 'app';
+  }
+  const { blob, name } = await downloadFile(path);
+  return saveFile(blob, name || fallbackName, host);
 }
 
 /** An Excel workbook built in the page (SheetJS), saved the same way. */

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { jsonBody, requestJson } from '../api.js';
+import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
+import { isDateType } from '../dates.js';
 import { inputValue } from '../utils.js';
 import { batchFields } from './config.js';
 
@@ -41,16 +43,19 @@ export default function BatchModal({ ids, onClose, onSaved }) {
           <button className="icon-button" onClick={onClose} title="关闭" aria-label="关闭批量编辑" disabled={saving}><X size={18} /></button>
         </div>
         <div className="modal-body">
-          {batchFields.map((field) => (
-            <label key={field.key}>
-              {field.label}
-              <input
-                type={field.type}
-                value={inputValue(values[field.key])}
-                onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
-              />
-            </label>
-          ))}
+          {batchFields.map((field) => {
+            const Field = isDateType(field.type) ? DateInput : 'input';
+            return (
+              <label key={field.key}>
+                {field.label}
+                <Field
+                  type={field.type}
+                  value={inputValue(values[field.key])}
+                  onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                />
+              </label>
+            );
+          })}
           <p className="hint">空白字段不会被批量更新。</p>
         </div>
         <div className="drawer-actions">

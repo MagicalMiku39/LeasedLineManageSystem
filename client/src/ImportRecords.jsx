@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FileSpreadsheet, ListChecks } from 'lucide-react';
+import { FileSpreadsheet } from 'lucide-react';
 import { isAbort, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
 import ImportChanges from './ImportChanges.jsx';
@@ -21,7 +21,10 @@ function StatusRow({ colSpan, children }) {
 }
 
 // Ledger import batches. Reloads whenever the top bar refreshes or a new ledger file is imported.
-export default function ImportRecords({ refreshToken, onOpenLine, focus = null, tabs = null }) {
+const batchStatus = { finished: '已完成', failed: '失败', running: '进行中' };
+const rowResult = { success: '成功', updated: '已更新', failed: '失败' };
+
+export default function ImportRecords({ refreshToken, onOpenLine, focus = null }) {
   const [imports, setImports] = useState({ rows: [], loading: true, error: '' });
   const [retry, setRetry] = useState(0);
   const [selectedBatch, setSelectedBatch] = useState(null);
@@ -63,17 +66,11 @@ export default function ImportRecords({ refreshToken, onOpenLine, focus = null, 
   const showImportsEmpty = !imports.loading && !imports.error && imports.rows.length === 0;
 
   return (
-    <main className="page imports-page">
-      {tabs}
-      <div className="page-heading">
-        <h2>导入记录</h2>
-      </div>
-
+    <main className="page imports-page" aria-label="导入记录">
       <section className="table-shell">
         <div className="table-title">
           <div className="table-title-left">
-            <ListChecks size={18} aria-hidden="true" />
-            <span>共 {imports.rows.length} 次导入</span>
+            <span className="table-count">共 {imports.rows.length} 次导入</span>
             {imports.loading && <em>加载中</em>}
           </div>
         </div>
@@ -110,7 +107,7 @@ export default function ImportRecords({ refreshToken, onOpenLine, focus = null, 
                   <td className="num">{displayValue(item.success_rows)}</td>
                   <td className="num">{displayValue(item.updated_rows)}</td>
                   <td className="num">{displayValue(item.failed_rows)}</td>
-                  <td><span className="status-pill">{displayValue(item.status)}</span></td>
+                  <td><span className={`status-dot ${item.status === 'finished' ? 'active' : item.status === 'failed' ? 'cancelled' : 'other'}`}>{batchStatus[item.status] || displayValue(item.status)}</span></td>
                   <td>{displayValue(item.message)}</td>
                 </tr>
               ))}
@@ -138,18 +135,18 @@ export default function ImportRecords({ refreshToken, onOpenLine, focus = null, 
             <table className="data-table">
               <thead>
                 <tr>
-                  <th className="num">Excel 行号</th>
+                  <th>Excel 行号</th>
                   <th>处理结果</th>
-                  <th className="num">关联台账 ID</th>
+                  <th>关联台账 ID</th>
                   <th>说明</th>
                 </tr>
               </thead>
               <tbody>
                 {detail.rows.map((row) => (
                   <tr key={`${selectedBatch.id}-${row.row_number}`}>
-                    <td className="num">{displayValue(row.row_number)}</td>
-                    <td><span className="status-pill">{displayValue(row.result)}</span></td>
-                    <td className="num">{displayValue(row.related_line_id)}</td>
+                    <td>{displayValue(row.row_number)}</td>
+                    <td><span className={`status-dot ${row.result === 'failed' ? 'cancelled' : 'active'}`}>{rowResult[row.result] || displayValue(row.result)}</span></td>
+                    <td>{displayValue(row.related_line_id)}</td>
                     <td>{displayValue(row.message)}</td>
                   </tr>
                 ))}

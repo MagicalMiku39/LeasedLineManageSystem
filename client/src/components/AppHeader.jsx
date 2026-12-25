@@ -1,16 +1,17 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Building2, ChevronDown, CircleDollarSign, Download, FileSpreadsheet, ListChecks, LogOut, RefreshCw, Settings, Upload, UsersRound } from 'lucide-react';
+import { ChevronDown, Download, LogOut, RefreshCw, Settings, Upload } from 'lucide-react';
+import { useSlidingMarker } from './motion.js';
 import { useDismiss } from './useDismiss.js';
 
 // The main menu. 导入记录 lives under 台账, and 设置 is the gear beside 退出.
 export const views = [
-  { key: 'ledger', label: '台账', icon: FileSpreadsheet },
-  { key: 'groups', label: '集团', icon: Building2 },
-  { key: 'managers', label: '客户经理', icon: UsersRound },
-  { key: 'revenue', label: '集团收入', icon: CircleDollarSign },
-  { key: 'operations', label: '运营中心', icon: ListChecks }
+  { key: 'ledger', label: '台账' },
+  { key: 'groups', label: '集团' },
+  { key: 'managers', label: '客户经理' },
+  { key: 'revenue', label: '集团收入' },
+  { key: 'operations', label: '运营中心' }
 ];
-const menuOf = { imports: 'ledger', extensions: 'ledger' };
+export const menuOf = { imports: 'ledger', contracts: 'ledger', extensions: 'ledger' };
 
 // "导出" with several choices: each item is { key, label, hint, run }.
 function ExportMenu({ items }) {
@@ -22,7 +23,7 @@ function ExportMenu({ items }) {
   return (
     <div className="export-menu-wrap" ref={container}>
       <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <Download size={16} /> 导出 <ChevronDown size={14} aria-hidden="true" />
+        <Download size={16} aria-hidden="true" /> 导出 <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
         <div className="export-menu" role="menu">
@@ -46,6 +47,19 @@ function ExportMenu({ items }) {
   );
 }
 
+// The arrow makes whole turns: at least one, so a quick refresh still shows, and it stops at
+// the end of a turn once the page has its data.
+function RefreshButton({ refreshing, title, onRefresh }) {
+  const [turning, setTurning] = useState(false);
+  const stop = () => { if (!refreshing) setTurning(false); };
+  return (
+    <button type="button" className="icon-action" title={title} aria-label="刷新" aria-busy={refreshing} onClick={() => { setTurning(true); onRefresh(); }}>
+      <RefreshCw size={16} aria-hidden="true" className={turning || refreshing ? 'spin' : undefined} onAnimationIteration={stop} onAnimationEnd={stop} />
+      <span className="action-label">刷新</span>
+    </button>
+  );
+}
+
 // The shared top bar: navigation, KPI scope and the import / export / refresh / logout
 // actions. Each action is resolved by the current page (see App).
 export default function AppHeader({
@@ -61,14 +75,14 @@ export default function AppHeader({
   onLogout
 }) {
   const activeMenu = menuOf[activeView] || activeView;
+  const nav = useRef(null);
+  const marker = useSlidingMarker(nav, activeMenu);
   return (
     <header className="app-header">
-      <div className="app-title">
-        <p>专线台账管理系统</p>
-        <h1>台账工作台</h1>
-      </div>
-      <nav className="view-tabs" aria-label="主菜单">
-        {views.map(({ key, label, icon: Icon }) => (
+      <h1 className="app-title">专线台账</h1>
+      <nav className="view-tabs" aria-label="主菜单" ref={nav}>
+        {marker && <span className="tab-marker" style={marker} aria-hidden="true" />}
+        {views.map(({ key, label }) => (
           <button
             key={key}
             type="button"
@@ -76,7 +90,7 @@ export default function AppHeader({
             aria-current={activeMenu === key ? 'page' : undefined}
             onClick={() => onSelectView(key)}
           >
-            <Icon size={16} aria-hidden="true" /> {label}
+            {label}
           </button>
         ))}
       </nav>
@@ -106,12 +120,10 @@ export default function AppHeader({
             <Download size={16} /> 导出
           </button>
         )}
-        <button type="button" title={refreshTitle} onClick={onRefresh} aria-busy={refreshing}>
-          <RefreshCw size={16} className={refreshing ? 'spin' : undefined} /> 刷新
-        </button>
+        <RefreshButton refreshing={refreshing} title={refreshTitle} onRefresh={onRefresh} />
         <button
           type="button"
-          className="icon-button settings-button"
+          className="icon-button icon-action settings-button"
           title="设置"
           aria-label="设置"
           aria-pressed={activeView === 'settings'}
@@ -119,8 +131,8 @@ export default function AppHeader({
         >
           <Settings size={17} />
         </button>
-        <button type="button" onClick={onLogout}>
-          <LogOut size={16} /> 退出
+        <button type="button" className="icon-action" aria-label="退出" title="退出登录" onClick={onLogout}>
+          <LogOut size={16} aria-hidden="true" /> <span className="action-label">退出</span>
         </button>
       </div>
     </header>

@@ -3,6 +3,7 @@ import { FileSpreadsheet, Link2, Search, Upload, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import ContractDialog, { ContractState, ContractValidity, contractNumber } from './ContractDialogs.jsx';
 import { InlineError } from './components/Feedback.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import { saveWorkbook } from './saveFile.js';
 import { beijingTime, displayMoney } from './utils.js';
 
@@ -110,7 +111,7 @@ const viewTests = {
  * 合同台账: contracts from the imported ledger, matched by hand to the lines they cover, and how
  * close each is to its end. Nearest end first, then those still to match.
  */
-export default function ContractLedger({ ref, refreshToken, tabs, focus, onOpenLine, onLinesChanged }) {
+export default function ContractLedger({ ref, refreshToken, focus, onOpenLine, onLinesChanged }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState({ loading: true, data: null, error: '' });
   const [importing, setImporting] = useState(false);
@@ -190,15 +191,8 @@ export default function ContractLedger({ ref, refreshToken, tabs, focus, onOpenL
   ] : [];
 
   return (
-    <main className="page ext-page contract-page">
-      {tabs}
-      <section className="operations-heading">
-        <div>
-          <h2>合同台账</h2>
-          {data?.latestImport && <p className="operations-rule">最近导入 {data.latestImport.file_name} · {beijingTime(data.latestImport.imported_at)}</p>}
-        </div>
-        <button type="button" className="primary" onClick={() => setImporting(true)}><Upload size={16} /> 导入合同</button>
-      </section>
+    <main className="page ext-page contract-page" aria-label="合同台账">
+      {data?.latestImport && <PageSide><span className="subtle">最近导入 {data.latestImport.file_name} · {beijingTime(data.latestImport.imported_at)}</span></PageSide>}
       <InlineError message={state.error} onRetry={reload} />
       <InlineError message={error} />
       {message && <p role="status" className={message.warn ? 'ext-warn' : 'contract-done'}>{message.text}</p>}
@@ -223,7 +217,7 @@ export default function ContractLedger({ ref, refreshToken, tabs, focus, onOpenL
         </section>
       )}
       <div className="operations-filters">
-        <label className="operations-search"><Search size={17} /><input aria-label="搜索合同" placeholder="合同编号、序号、集团、产品、客户经理或集团产品编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+        <label className="operations-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索合同" placeholder="合同编号、序号、集团、产品、客户经理或集团产品编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
         <label>状态
           <select value={view} onChange={(event) => setView(event.target.value)}>
             <option value="">全部（{all.length}）</option>

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckSquare, Columns3, Search, SlidersHorizontal } from 'lucide-react';
+import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
 import MultiSelectFilter from '../components/MultiSelectFilter.jsx';
 import { useDismiss } from '../components/useDismiss.js';
-import { dataFreshness } from '../ledgerChanges.js';
-import { money } from '../utils.js';
+import { emptyMark, money } from '../utils.js';
 import { advancedFilterKeys, ledgerPageSize, statCards } from './config.js';
 import LedgerTable from './LedgerTable.jsx';
 import { countActiveFilters } from './query.js';
@@ -51,35 +51,16 @@ function hasAnyFilter(filters) {
   return Object.values(filters).some((value) => (Array.isArray(value) ? value.length > 0 : Boolean(value)));
 }
 
-function PeriodSummary({ title, added, cancelled }) {
-  return (
-    <div className="period-summary">
-      <span className="period-title">{title}</span>
-      <span className="period-added">新增 <b>{added || 0}</b></span>
-      <span className="period-cancelled">销户 <b>{cancelled || 0}</b></span>
-    </div>
-  );
+// A figure; a new value fades in where the old one was. Until the statistics arrive it is a dash.
+function Figure({ value, unit }) {
+  return <strong key={value ?? ''}>{value ?? emptyMark}{unit && value !== undefined && <small> {unit}</small>}</strong>;
 }
 
-// Statistics month, the year and quarter totals, and the clickable statistics. A statistic
-// filters the ledger only when it is clicked; the month alone changes no ledger filter.
-function LedgerOverview({ stats, statsError, onRetryStats, month, onMonthChange, activeStat, onApplyStat }) {
-  const currentYear = stats?.currentYear || new Date().getFullYear();
+// The clickable statistics, with the quarter and year totals under the two monthly ones. A
+// statistic filters the ledger only when it is clicked.
+function LedgerOverview({ stats, statsError, onRetryStats, activeStat, onApplyStat }) {
   return (
     <section className="ledger-overview" aria-label="台账统计">
-      <div className="overview-period">
-        <label className="month-field">
-          统计月份
-          <input type="month" value={month} onChange={(event) => onMonthChange(event.target.value)} />
-        </label>
-        <PeriodSummary title={`${currentYear} 年`} added={stats?.addedInCurrentYear} cancelled={stats?.cancelledInCurrentYear} />
-        <PeriodSummary
-          title={`第 ${stats?.currentQuarter || 1} 季度`}
-          added={stats?.addedInCurrentQuarter}
-          cancelled={stats?.cancelledInCurrentQuarter}
-        />
-        {stats && <span className="subtle overview-freshness">{dataFreshness(stats.lastImportAt)}</span>}
-      </div>
       <InlineError message={statsError && `统计读取失败：${statsError}`} onRetry={onRetryStats} />
       <div className="stat-strip">
         {statCards.map((card) => {
@@ -94,13 +75,19 @@ function LedgerOverview({ stats, statsError, onRetryStats, month, onMonthChange,
               onClick={() => onApplyStat(card.filter)}
             >
               <span>{card.label}</span>
-              <strong>{stats?.[card.field] || 0}</strong>
+              <Figure value={stats ? stats[card.field] || 0 : undefined} />
+              {stats && card.period && (
+                <span className={`stat-period ${card.period.tone}`}>
+                  <span>{stats.currentQuarter} 季度 <b>{stats[card.period.quarter] || 0}</b></span>
+                  <span>{stats.currentYear} 年 <b>{stats[card.period.year] || 0}</b></span>
+                </span>
+              )}
             </button>
           );
         })}
         <div className="stat-cell stat-cell-static">
           <span>预计总出账</span>
-          <strong>{money(stats?.expectedTotalBilling)}<small> 元</small></strong>
+          <Figure value={stats ? money(stats.expectedTotalBilling) : undefined} unit="元" />
         </div>
       </div>
     </section>
@@ -117,7 +104,7 @@ function AdvancedFilters({ filters, options, onChange }) {
   const dateField = (key, label) => (
     <label>
       {label}
-      <input type="date" value={filters[key]} onChange={(event) => onChange(key, event.target.value)} />
+      <DateInput value={filters[key]} onChange={(event) => onChange(key, event.target.value)} />
     </label>
   );
 
@@ -166,12 +153,12 @@ function ColumnMenu({ columns }) {
   );
 }
 
-function Pager({ page, totalPages, total, onPage }) {
+function Pager({ page, totalPages, total, updating, onPage }) {
   const first = total === 0 ? 0 : (page - 1) * ledgerPageSize + 1;
   const last = Math.min(total, page * ledgerPageSize);
   return (
     <div className="pager">
-      <span className="pager-range">{total === 0 ? '无记录' : `第 ${first}–${last} 条，共 ${total} 条`}</span>
+      <span className="pager-range">{total === 0 ? '无记录' : `第 ${first}–${last} 条，共 ${total} 条`}{updating && <em>正在更新</em>}</span>
       <button disabled={page <= 1} onClick={() => onPage(page - 1)}>上一页</button>
       <span>{page} / {totalPages}</span>
       <button disabled={page >= totalPages} onClick={() => onPage(page + 1)}>下一页</button>
@@ -183,8 +170,6 @@ export default function LedgerView({
   stats,
   statsError,
   onRetryStats,
-  month,
-  onMonthChange,
   filters,
   options,
   onFilterChange,
@@ -195,21 +180,17 @@ export default function LedgerView({
   ledger,
   columns,
   onBatchEdit,
-  onOpenRow,
-  tabs = null
+  onOpenRow
 }) {
   const advancedFilterCount = countActiveFilters(filters, advancedFilterKeys);
   const filtered = hasAnyFilter(filters);
 
   return (
     <main className="page ledger-page">
-      {tabs}
       <LedgerOverview
         stats={stats}
         statsError={statsError}
         onRetryStats={onRetryStats}
-        month={month}
-        onMonthChange={onMonthChange}
         activeStat={filters.statFilter}
         onApplyStat={onApplyStat}
       />
@@ -232,26 +213,20 @@ export default function LedgerView({
           {advancedFilterCount > 0 && <span className="count-badge">{advancedFilterCount}</span>}
         </button>
         <button type="button" onClick={onClearFilters} disabled={!filtered}>清空筛选</button>
+        <div className="table-actions">
+          <span className="table-count">{ledger.selectedIds.length > 0 ? `已选 ${ledger.selectedIds.length} 条` : `共 ${ledger.total} 条`}</span>
+          <button type="button" disabled={ledger.selectedIds.length === 0} onClick={onBatchEdit} title={ledger.selectedIds.length === 0 ? '先勾选需要编辑的记录' : undefined}>
+            <CheckSquare size={16} /> 批量编辑
+          </button>
+          <ColumnMenu columns={columns} />
+        </div>
       </section>
       {showAdvanced && <AdvancedFilters filters={filters} options={options} onChange={onFilterChange} />}
 
-      <section className="table-shell">
-        <div className="table-title">
-          <div className="table-title-left">
-            <span className="table-count">共 {ledger.total} 条记录</span>
-            {ledger.loading && ledger.loaded && <em>正在更新</em>}
-            {ledger.selectedIds.length > 0 && <strong>已选 {ledger.selectedIds.length} 条</strong>}
-          </div>
-          <div className="table-actions">
-            <button type="button" disabled={ledger.selectedIds.length === 0} onClick={onBatchEdit} title={ledger.selectedIds.length === 0 ? '先勾选需要编辑的记录' : undefined}>
-              <CheckSquare size={16} /> 批量编辑
-            </button>
-            <ColumnMenu columns={columns} />
-          </div>
-        </div>
+      <section className="ledger-list" aria-label="专线列表">
         <InlineError message={ledger.error && `台账读取失败：${ledger.error}`} onRetry={ledger.reload} />
 
-        <div className="table-scroll">
+        <div className="table-scroll" aria-busy={ledger.loading}>
           <LedgerTable
             columns={columns.activeColumns}
             rows={ledger.rows}
@@ -267,7 +242,7 @@ export default function LedgerView({
           />
         </div>
 
-        <Pager page={ledger.page} totalPages={ledger.totalPages} total={ledger.total} onPage={ledger.setPage} />
+        <Pager page={ledger.page} totalPages={ledger.totalPages} total={ledger.total} updating={ledger.loading && ledger.loaded} onPage={ledger.setPage} />
       </section>
     </main>
   );

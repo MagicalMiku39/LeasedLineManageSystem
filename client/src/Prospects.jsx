@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Building2, ChevronLeft, ChevronRight, ListChecks, Search, UsersRound, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { Loader, Metric, Notice } from './GroupRevenue.jsx';
 import { defaultManagers } from './ledger/config.js';
@@ -141,13 +141,13 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
         <Metric label="已流失" value={count(summary.lost)} className={summary.lost > 0 ? 'rev-negative' : ''} note="曾有专线，现已全部销户" />
       </section>
 
-      <div className="rev-view-controls prospect-controls">
+      <div className="rev-scope">
         <div className="rev-segment" role="group" aria-label="潜客类型">
           {types.map((item) => <button key={item.key} aria-pressed={type === item.key} onClick={() => { setType(item.key); setPage(1); }}>{item.label}</button>)}
         </div>
         <div className="rev-segment" role="group" aria-label="潜客视图">
-          <button aria-pressed={view === 'managers' && manager === null} onClick={() => { setView('managers'); setManager(null); }}><UsersRound size={16} />客户经理</button>
-          <button aria-pressed={view === 'groups' || manager !== null} onClick={() => setView('groups')}><Building2 size={16} />集团</button>
+          <button aria-pressed={view === 'managers' && manager === null} onClick={() => { setView('managers'); setManager(null); }}>按客户经理</button>
+          <button aria-pressed={view === 'groups' || manager !== null} onClick={() => setView('groups')}>按集团</button>
         </div>
       </div>
 
@@ -156,11 +156,10 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
           <div className="rev-section-heading">
             <h3>各客户经理的潜客 <span>{managers.length}</span></h3>
           </div>
-          <div className="rev-manager-scope" role="status">
-            <span>{onlyDefaults ? '当前范围：指定 18 位客户经理' : '当前范围：全部客户经理'}</span>
-            <div className="rev-scope-actions" role="group" aria-label="客户经理快捷筛选">
-              <button aria-pressed={!onlyDefaults} onClick={() => setOnlyDefaults(false)}><UsersRound size={15} />查看全部客户经理</button>
-              <button aria-pressed={onlyDefaults} onClick={() => setOnlyDefaults(true)}><ListChecks size={15} />指定18位客户经理</button>
+          <div className="rev-scope">
+            <div className="rev-segment" role="group" aria-label="客户经理快捷筛选">
+              <button aria-pressed={onlyDefaults} onClick={() => setOnlyDefaults(true)}>指定18位客户经理</button>
+              <button aria-pressed={!onlyDefaults} onClick={() => setOnlyDefaults(false)}>全部客户经理</button>
             </div>
           </div>
           <div className="rev-table-scroll" tabIndex={0} role="region" aria-label="各客户经理的潜客">
@@ -243,6 +242,7 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
           )}
         </section>
       )}
+      <div className="rev-footnote"><span>潜客：没有在用专线的集团，分为未开通（台账中没有专线）和已流失（曾有专线，现已全部销户）；台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span><span>跟进标记按集团编码保存，重新导入全量清单后保留</span></div>
     </>
   );
 }

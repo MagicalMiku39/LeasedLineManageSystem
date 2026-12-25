@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Link2, Search, Trash2, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import { beijingTime, displayMoney } from './utils.js';
 
@@ -190,7 +191,7 @@ function RenewalForm({ contract, onSaved }) {
       {status === 'renewed' && (
         <label>
           续约到期日（默认按原合同期顺延）
-          <input type="date" value={until} disabled={busy} onChange={(event) => setUntil(event.target.value)} />
+          <DateInput value={until} disabled={busy} onChange={(event) => setUntil(event.target.value)} />
         </label>
       )}
       {status && (

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, DatabaseBackup, Download, FilePlus2, Fingerprint, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
-import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
+import { downloadFile, isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
+import PageFrame from './components/PageHead.jsx';
 import OffsiteBackup from './OffsiteBackup.jsx';
 import { describeSource, isAlertEvent, securityEventLabels, securityLogCategories } from './securityLog.js';
 import { beijingTime } from './utils.js';
@@ -204,17 +205,8 @@ function Backups({ reloadKey, onCode, onDataRestored }) {
       detail: '备份是整个数据库，包含账号和 Google Authenticator 密钥。请存放在安全的位置，不要通过聊天工具转发。',
       confirm: '下载',
       run: async (code) => {
-        let response;
-        try {
-          response = await fetch(`${apiBase}/settings/backups/${item.name}/download`, jsonBody('POST', { code }));
-        } catch {
-          throw new Error('无法连接服务，请确认服务正在运行');
-        }
-        if (!response.ok) {
-          const data = await response.json().catch(() => null);
-          throw new Error(data?.error || `下载失败（${response.status}）`);
-        }
-        await saveBlob(await response.blob(), item.name);
+        const { blob } = await downloadFile(`/settings/backups/${item.name}/download`, jsonBody('POST', { code }));
+        await saveBlob(blob, item.name);
       }
     });
   }
@@ -906,11 +898,8 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
   }
 
   return (
+    <PageFrame title="设置">
     <main className="page settings-page">
-      <div className="page-heading">
-        <h2>设置</h2>
-      </div>
-
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="设置分类">
           {settingsCategories.map((item) => {
@@ -1146,5 +1135,6 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
       {codeAction && <CodeDialog action={codeAction} onClose={() => setCodeAction(null)} />}
       {issued && <IssuedDialog issued={issued} onClose={() => setIssued(null)} />}
     </main>
+    </PageFrame>
   );
 }

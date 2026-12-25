@@ -145,11 +145,6 @@ export default function ShareLinks({ ref, refreshToken }) {
 
   return (
     <div className="share-page">
-      <section className="operations-heading">
-        <div>
-          <h2>填报链接</h2>
-        </div>
-      </section>
       {error && <p role="alert" className="operations-error">{error}</p>}
 
       <section className="kpi-panel share-create">

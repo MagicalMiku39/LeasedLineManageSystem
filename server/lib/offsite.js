@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createGunzip } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
@@ -22,6 +23,12 @@ const verifyMs = 30 * 24 * 60 * 60 * 1000;
 const lateMs = 36 * 60 * 60 * 1000;
 const connectSeconds = 15;
 const transferMs = 60 * 60 * 1000;
+// Fetching a copy back may take as long as it likes while data keeps coming, up to a limit; what
+// has arrived is kept and the next check goes on from there.
+const fetchLimits = { stallMs: 3 * 60 * 1000, totalMs: 6 * 60 * 60 * 1000, pauseMs: 5000, tries: 3 };
+const checkAgainMs = 3 * 24 * 60 * 60 * 1000;
+const continueMs = 20 * 60 * 60 * 1000;
+const staleMs = 7 * 24 * 60 * 60 * 1000;
 const hostAlias = 'leased-line-offsite';
 const remoteName = /^ledger-\d{8}T\d{6}Z-[a-z-]+-[0-9a-f]{6}\.db\.gz\.enc$/;
 const keyTypes = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-rsa'];
@@ -32,40 +39,81 @@ export function fingerprintOf(key) {
 
 // ---- the ssh tools ----
 
-function run(command, args, { input = '', cwd, timeout } = {}) {
+const cancelled = () => Object.assign(new OffsiteError('已取消'), { cancelled: true });
+// The connection was there and then failed: worth trying again from where it stopped.
+const interrupted = (message) => Object.assign(new OffsiteError(message), { interrupted: true });
+
+/**
+ * Runs one of the ssh tools. It is stopped at `timeout` (saying `late`), when `signal` aborts, or
+ * when `receiving` — { size(), stallMs } — shows no new data for that long. A stop while
+ * receiving can be gone on from.
+ */
+function run(command, args, { input = '', cwd, timeout, late, signal, receiving } = {}) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(cancelled()); return; }
     // No shell in between: arguments reach the program as they are. English messages, to be read below.
     const child = spawn(command, args, { cwd, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } });
     let stdout = '';
     let stderr = '';
-    let late = false;
-    const timer = setTimeout(() => { late = true; child.kill('SIGKILL'); }, timeout);
+    let stopped = null;
+    let force;
+    // sftp takes its ssh with it when asked to end; killed outright it would leave it behind.
+    function stop(reason) {
+      if (stopped) return;
+      stopped = reason;
+      child.kill('SIGTERM');
+      force = setTimeout(() => { child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); }, 5000);
+    }
+    const timer = setTimeout(() => stop(receiving ? interrupted(late) : new OffsiteError(late)), timeout);
+    const onAbort = () => stop(cancelled());
+    signal?.addEventListener('abort', onAbort);
+    let seen = receiving?.size();
+    let seenAt = Date.now();
+    const watch = receiving && setInterval(() => {
+      const size = receiving.size();
+      if (size !== seen) { seen = size; seenAt = Date.now(); }
+      else if (Date.now() - seenAt >= receiving.stallMs) stop(interrupted('一直没有收到新数据'));
+    }, Math.min(2000, receiving.stallMs / 4));
+    const clear = () => {
+      clearTimeout(timer);
+      clearTimeout(force);
+      clearInterval(watch);
+      signal?.removeEventListener('abort', onAbort);
+    };
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.stdin.on('error', () => {});
     child.on('error', (error) => {
-      clearTimeout(timer);
+      clear();
       reject(new OffsiteError(error.code === 'ENOENT' ? `这台服务器上没有 ${command} 命令，请先安装 openssh-client` : `无法运行 ${command}：${error.message}`));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      if (late) reject(new OffsiteError('连接超时，请检查网络和对方服务器'));
+      clear();
+      // What was finished before the stop took hold is finished.
+      if (stopped && code !== 0) reject(stopped);
       else resolve({ code, stdout, stderr });
     });
     child.stdin.end(input);
   });
 }
 
-/** What went wrong, from the ssh tools' own words. */
-export function explain(stderr) {
+const neverConnected = /connect to host .*timed out|during banner exchange|No route to host|Network is unreachable/i;
+const connectionLost = /timed out|Timeout, server|Connection (reset|closed|lost)|closed by remote host|Broken pipe|Couldn't read packet/i;
+
+const lostMessage = '和对方服务器的连接中断了';
+
+/** What went wrong, from the ssh tools' own words; `receiving` when it was on the way here. */
+export function explain(stderr, receiving = false) {
   const text = String(stderr || '');
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|No .* host key is known/i.test(text)) return '对方服务器的指纹和保存的不一致，已停止连接。确认服务器确实更换或重装过之后，再重新读取指纹';
   if (/Permission denied \(/i.test(text)) return '对方服务器拒绝了登录，请确认已在对方服务器上执行授权命令';
   if (/Could not resolve hostname/i.test(text)) return '找不到这个服务器地址';
   if (/Connection refused/i.test(text)) return '对方服务器拒绝连接，请检查 SSH 端口和防火墙';
-  if (/timed out|No route to host|Network is unreachable/i.test(text)) return '连不上对方服务器，请检查地址、SSH 端口和防火墙';
-  if (/Permission denied/i.test(text)) return '对方服务器的保存目录没有写入权限';
-  if (/No space left|Failure/i.test(text)) return '对方服务器写入失败，可能磁盘已满';
+  if (neverConnected.test(text)) return '连不上对方服务器，请检查地址、SSH 端口和防火墙';
+  if (/Permission denied/i.test(text)) return `对方服务器的保存目录没有${receiving ? '读取' : '写入'}权限`;
+  if (/No space left/i.test(text)) return receiving ? '这台服务器的磁盘已满，放不下取回的备份' : '对方服务器写入失败，磁盘已满';
+  if (connectionLost.test(text)) return lostMessage;
+  if (/Failure/i.test(text)) return receiving ? lostMessage : '对方服务器写入失败，可能磁盘已满';
   const last = text.split('\n').map((line) => line.trim()).filter((line) => line && !/^(Connected to|Warning:|\*\*)/i.test(line)).at(-1);
   return last ? `传输失败：${last.slice(0, 200)}` : '传输失败';
 }
@@ -73,26 +121,35 @@ export function explain(stderr) {
 export const sshTransport = {
   /** The other server's key, for a person to compare; the strongest kind it offers. */
   async scan(host, port) {
-    const { stdout } = await run('ssh-keyscan', ['-T', String(connectSeconds), '-p', String(port), '-t', 'ed25519,ecdsa,rsa', host], { timeout: 60000 });
+    const { stdout } = await run('ssh-keyscan', ['-T', String(connectSeconds), '-p', String(port), '-t', 'ed25519,ecdsa,rsa', host], { timeout: 60000, late: '对方服务器没有及时回应，请检查地址、SSH 端口和防火墙' });
     const found = stdout.split('\n').filter((line) => line && !line.startsWith('#')).map((line) => line.trim().split(/\s+/))
       .filter(([, type, key]) => keyTypes.includes(type) && key).sort((a, b) => keyTypes.indexOf(a[1]) - keyTypes.indexOf(b[1]))[0];
     if (!found) throw new OffsiteError('读不到对方服务器的指纹，请检查地址、SSH 端口和防火墙');
     return { type: found[1], key: found[2] };
   },
   async keygen(path) {
-    const { code, stderr } = await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'leased-line-backup', '-f', path], { timeout: 30000 });
+    const { code, stderr } = await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'leased-line-backup', '-f', path], { timeout: 30000, late: '生成密钥超时，请重试' });
     if (code !== 0) throw new OffsiteError(`生成密钥失败：${stderr.trim().slice(0, 200)}`);
   },
-  /** Runs a list of SFTP commands; the first that fails ends it, unless it starts with a dash. */
-  async sftp({ host, port, user }, { keyFile, knownHosts, cwd }, commands) {
+  /**
+   * Runs a list of SFTP commands; the first that fails ends it, unless it starts with a dash.
+   * With `receiving` it may go on for as long as data keeps arriving, up to its own limit.
+   */
+  async sftp({ host, port, user }, { keyFile, knownHosts, cwd }, commands, { signal, receiving } = {}) {
     const { code, stdout, stderr } = await run('sftp', [
       '-F', 'none', '-b', '-', '-P', String(port), '-i', keyFile,
       '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes', '-o', 'PreferredAuthentications=publickey',
       '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${knownHosts}"`, '-o', `HostKeyAlias=${hostAlias}`,
       '-o', `ConnectTimeout=${connectSeconds}`, '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
       `${user}@${host.includes(':') ? `[${host}]` : host}`
-    ], { input: `${commands.join('\n')}\n`, cwd, timeout: transferMs });
-    if (code !== 0) throw new OffsiteError(explain(stderr));
+    ], {
+      input: `${commands.join('\n')}\n`, cwd, signal, receiving,
+      timeout: receiving?.timeoutMs ?? transferMs, late: '传输了 1 小时还没有完成，已停止。和对方服务器之间的网络可能很慢'
+    });
+    if (code !== 0) {
+      const message = explain(stderr, Boolean(receiving));
+      throw message === lostMessage ? interrupted(message) : new OffsiteError(message);
+    }
     return stdout;
   }
 };
@@ -125,9 +182,13 @@ export function parseListing(text) {
 
 const createdAtOf = (name) => name.replace(/^ledger-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z.*$/, '$1-$2-$3T$4:$5:$6.000Z');
 
-export function createOffsiteService({ backups, dir, transport = sshTransport, now = () => new Date(), log = console }) {
-  const paths = { config: join(dir, 'config.json'), state: join(dir, 'state.json'), key: join(dir, 'id_ed25519'), knownHosts: join(dir, 'known_hosts') };
-  let running = null;
+const amount = (bytes) => (bytes / 1048576).toFixed(1);
+
+export function createOffsiteService({ backups, dir, transport = sshTransport, now = () => new Date(), log = console, limits = fetchLimits }) {
+  const partName = 'verify.part';
+  const paths = { config: join(dir, 'config.json'), state: join(dir, 'state.json'), key: join(dir, 'id_ed25519'), knownHosts: join(dir, 'known_hosts'), part: join(dir, partName) };
+  // What is going on: its kind, how to stop it, and how much of a copy has come back.
+  let job = null;
 
   function read(path) {
     try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; }
@@ -154,7 +215,15 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
     const levels = parts.map((_, index) => parts.slice(0, index + 1).join('/')).filter(Boolean);
     return [...levels.map((level) => `-mkdir ${level}`), `cd ${folder}`];
   }
-  const sftp = (settings, commands) => transport.sftp(settings, { keyFile: paths.key, knownHosts: paths.knownHosts, cwd: dir }, [...enter(settings.dir), ...commands]);
+  const sftp = (settings, commands, options) => transport.sftp(settings, { keyFile: paths.key, knownHosts: paths.knownHosts, cwd: dir }, [...enter(settings.dir), ...commands], options);
+  const received = () => (existsSync(paths.part) ? statSync(paths.part).size : 0);
+
+  // Copies a stopped process left behind; nothing else is running when this is called.
+  function tidy() {
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+      if (/^(ledger-.+\.enc|verify-[0-9a-f]{8}\.\w+|test-[0-9a-f]{8}\.txt)$/.test(name) || (name === partName && !state().fetching)) rmSync(join(dir, name), { force: true });
+    }
+  }
   const remoteFiles = (listing) => parseListing(listing).filter((file) => remoteName.test(file.name)).sort((a, b) => createdAtOf(b.name).localeCompare(createdAtOf(a.name)));
 
   async function save(input) {
@@ -174,7 +243,10 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
     const samePlace = before && !moved && before.user === connection.user && before.dir === connection.dir && before.hostKey.key === hostKey.key;
     write(paths.knownHosts, `${hostAlias} ${hostKey.type} ${hostKey.key}\n`);
     write(paths.config, { ...connection, hostKey, recoveryKey, enabled: Boolean(samePlace && before.enabled), enabledAt: samePlace ? before.enabledAt ?? null : null });
-    if (!samePlace) write(paths.state, {});
+    if (!samePlace) {
+      write(paths.state, {});
+      rmSync(paths.part, { force: true });
+    }
     return { created: !before, recoveryKey };
   }
 
@@ -218,15 +290,49 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
     }
   }
 
-  /** Brings the newest one back, opens it and reads the database in it: proof that it would serve. */
-  async function verify() {
+  // The copy a check stopped halfway goes on with, while it is there and recent; else the newest.
+  function toFetch(files) {
+    const begun = state().fetching;
+    const same = begun && files.find((file) => file.name === begun.name && file.size === begun.size);
+    if (same && received() <= same.size && new Date(createdAtOf(files[0].name)) - new Date(createdAtOf(same.name)) < staleMs) return same;
+    rmSync(paths.part, { force: true });
+    if (files[0]) note({ fetching: files[0] });
+    return files[0];
+  }
+
+  /** Fetches one copy to the part file, going on after every break for as long as more arrives. */
+  async function fetchBack(settings, file, signal) {
+    const until = Date.now() + limits.totalMs;
+    let fruitless = 0;
+    while (received() < file.size) {
+      const before = received();
+      try {
+        await sftp(settings, [`reget ${file.name} ${partName}`], { signal, receiving: { size: received, stallMs: limits.stallMs, timeoutMs: Math.max(1, until - Date.now()) } });
+        if (received() < file.size) throw interrupted(lostMessage);
+      } catch (error) {
+        if (!error.interrupted) throw error;
+        fruitless = received() > before ? 0 : fruitless + 1;
+        const got = received();
+        const soFar = `已取回 ${amount(got)} / ${amount(file.size)} MB，下次接着取`;
+        if (Date.now() >= until) throw new OffsiteError(`网络很慢，这次没有取完：${soFar}`);
+        if (fruitless >= limits.tries) throw new OffsiteError(got ? `取回时中断，重试后仍没有新数据：${soFar}` : `能连上对方服务器，但一直取不到数据（共 ${amount(file.size)} MB）`);
+        await delay(limits.pauseMs, undefined, { signal }).catch(() => { throw cancelled(); });
+      }
+    }
+  }
+
+  /** Brings a copy back, opens it and reads the database in it: proof that it would serve. */
+  async function verify({ signal } = {}) {
     const settings = requireConfig();
     const work = join(dir, `verify-${crypto.randomBytes(4).toString('hex')}`);
+    if (job) job.kind = 'verify';
     try {
-      const newest = remoteFiles(await sftp(settings, ['ls -l']))[0];
+      const newest = toFetch(remoteFiles(await sftp(settings, ['ls -l'], { signal })));
       if (!newest) throw new OffsiteError('对方服务器上还没有备份');
-      await sftp(settings, [`get ${newest.name} ${newest.name}`]);
-      renameSync(join(dir, newest.name), `${work}.enc`);
+      if (job) job.size = newest.size;
+      await fetchBack(settings, newest, signal);
+      renameSync(paths.part, `${work}.enc`);
+      note({ fetching: null });
       await decryptFile(`${work}.enc`, `${work}.gz`, settings.recoveryKey);
       await pipeline(createReadStream(`${work}.gz`), createGunzip(), createWriteStream(`${work}.db`, { mode: 0o600 }));
       const copy = new DatabaseSync(`${work}.db`, { readOnly: true });
@@ -240,21 +346,37 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
       note({ verifiedAt: now().toISOString(), verifiedName: newest.name, verifiedLines: lines, verifyError: null });
       return { name: newest.name, lines };
     } catch (error) {
-      note({ verifyError: error.message, verifyFailedAt: now().toISOString() });
+      if (!error.cancelled) note({ verifyError: error.message, verifyFailedAt: now().toISOString() });
       throw error;
     } finally {
       for (const name of existsSync(dir) ? readdirSync(dir) : []) if (join(dir, name).startsWith(work)) rmSync(join(dir, name), { force: true });
     }
   }
 
-  // One at a time; the page asks how it went rather than waiting on the request.
+  // One at a time; the page asks how it went rather than waiting on the request. A backup does not
+  // wait for a check, which can take hours: the check stops, and goes on after the backup.
   function start(kind, work) {
     requireConfig();
-    if (running) throw new OffsiteError('正在进行异地备份或检查，请稍后再试');
-    running = kind;
-    const done = work().finally(() => { running = null; });
-    done.catch((error) => log.error(`Offsite ${kind} failed: ${error.message}`));
-    return done;
+    const paused = kind === 'upload' && job?.kind === 'verify' ? job : null;
+    if (job && !paused) throw new OffsiteError('正在进行异地备份或检查，请稍后再试');
+    const controller = new AbortController();
+    const current = { kind, stop: () => controller.abort() };
+    job = current;
+    paused?.stop();
+    current.done = (async () => {
+      // Only a check that was cut short has something left to do.
+      const resume = paused ? await paused.done.then(() => false, (error) => Boolean(error.cancelled)) : false;
+      tidy();
+      return work({ signal: controller.signal, resume });
+    })().finally(() => { if (job === current) job = null; });
+    current.done.catch((error) => { if (!error.cancelled) log.error(`Offsite ${current.kind} failed: ${error.message}`); });
+    return current.done;
+  }
+
+  /** Stops a check; what it has fetched is kept for the next one. */
+  function cancelCheck() {
+    if (job?.kind !== 'verify') throw new OffsiteError('现在没有正在进行的取回检查');
+    job.stop();
   }
 
   const beijing = (date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).format(date);
@@ -262,7 +384,7 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
   /** Due once a day from 2:00 Beijing time; after a failure, again two hours later. */
   function due() {
     const settings = config();
-    if (!settings?.enabled || running) return false;
+    if (!settings?.enabled || (job && job.kind !== 'verify')) return false;
     const { succeededAt, attemptedAt } = state();
     const [today, hour] = beijing(now()).split(' ');
     if (Number(hour) < startHour && succeededAt) return false;
@@ -270,10 +392,22 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
     return !attemptedAt || (succeededAt && attemptedAt <= succeededAt) || now() - new Date(attemptedAt) >= retryMs;
   }
 
-  async function nightly() {
+  /** A month after the last good check; after a failed one in three days, or the next night when part of the copy is here. */
+  function checkDue() {
+    const { verifiedAt, verifyError, verifyFailedAt } = state();
+    if (verifyError && verifyFailedAt) return now() - new Date(verifyFailedAt) >= (received() > 0 ? continueMs : checkAgainMs);
+    return !verifiedAt || now() - new Date(verifiedAt) >= verifyMs;
+  }
+
+  async function nightly({ signal, resume } = {}) {
     await upload();
-    const { verifiedAt } = state();
-    if (!verifiedAt || now() - new Date(verifiedAt) >= verifyMs) await verify();
+    if (resume || checkDue()) await verify({ signal });
+  }
+
+  /** A backup asked for by hand; a check it interrupted goes on afterwards. */
+  async function backupNow({ signal, resume } = {}) {
+    await upload();
+    if (resume) await verify({ signal });
   }
 
   function tick() {
@@ -312,11 +446,13 @@ export function createOffsiteService({ backups, dir, transport = sshTransport, n
       configured: Boolean(settings),
       settings: settings ? { ...shown, hostKey: { type: hostKey.type, fingerprint: fingerprintOf(hostKey.key) } } : null,
       publicKey: existsSync(`${paths.key}.pub`) ? readFileSync(`${paths.key}.pub`, 'utf8').trim() : null,
-      running, state: state(), alert: alert()
+      running: job?.kind ?? null,
+      progress: job?.kind === 'verify' && job.size ? { received: Math.min(received(), job.size), size: job.size } : null,
+      state: state(), alert: alert()
     };
   }
 
-  return { status, save, test, setEnabled, start, upload, verify, nightly, tick, due, startDaily, alert, recoveryKey: () => requireConfig().recoveryKey, scan: (host, port) => transport.scan(host, port) };
+  return { status, save, test, setEnabled, start, cancelCheck, upload, backupNow, verify, nightly, checkDue, tick, due, startDaily, alert, recoveryKey: () => requireConfig().recoveryKey, scan: (host, port) => transport.scan(host, port) };
 }
 
 /**
@@ -382,11 +518,15 @@ export function createOffsiteRouter({ offsite, currentUser, verifyCode, logEvent
     res.json(offsite.status());
   }));
   router.post('/run', answer((_req, res) => {
-    offsite.start('upload', offsite.upload).catch(() => {});
+    offsite.start('upload', offsite.backupNow).catch(() => {});
     res.status(202).json(offsite.status());
   }));
   router.post('/verify', answer((_req, res) => {
     offsite.start('verify', offsite.verify).catch(() => {});
+    res.status(202).json(offsite.status());
+  }));
+  router.post('/verify/cancel', answer((_req, res) => {
+    offsite.cancelCheck();
     res.status(202).json(offsite.status());
   }));
   router.post('/recovery-key', answer((req, res) => {

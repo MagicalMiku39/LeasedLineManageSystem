@@ -35,7 +35,7 @@ export function securityHeaders(https) {
  * from anywhere. It serves the fill page and the fill API and nothing else: no login page, no
  * ledger, no settings. The token in a link is still the only key to any data. Off by default.
  */
-export function createFillPort({ db, distDir, limits = defaultConnectionLimits, secure = () => false }) {
+export function createFillPort({ db, distDir, limits = defaultConnectionLimits, secure = () => false, gate = (_req, _res, next) => next() }) {
   db.exec(`CREATE TABLE IF NOT EXISTS fill_port_settings (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     enabled INTEGER NOT NULL,
@@ -69,7 +69,7 @@ export function createFillPort({ db, distDir, limits = defaultConnectionLimits, 
       next();
     });
     app.use(compressJson());
-    app.use('/api/fill', express.json({ limit: '64kb' }), fillRouter);
+    app.use('/api/fill', gate, express.json({ limit: '64kb' }), fillRouter);
     if (existsSync(distDir)) {
       app.use('/assets', compressAssets(join(distDir, 'assets')));
       app.use('/assets', express.static(join(distDir, 'assets'), { index: false, fallthrough: true, maxAge: '1h' }));

@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
-import { displayMoney, displayValue } from '../utils.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { fadeIn } from '../components/motion.js';
+import { displayMoney, displayValue, isBlank } from '../utils.js';
+import { statusTone } from './config.js';
 
 function cellContent(column, row) {
   const value = column.render ? column.render(row) : row[column.key];
-  if (column.key === 'ledger_status') return <span className="status-pill">{displayValue(value)}</span>;
+  if (column.key === 'ledger_status' && !isBlank(value)) return <span className={`status-dot ${statusTone(value)}`}>{value}</span>;
   return column.money ? displayMoney(value) : displayValue(value);
 }
 
@@ -25,6 +27,20 @@ export default function LedgerTable({
   const draggedColumn = useRef(null);
   const suppressSortUntil = useRef(0);
   const [columnDrop, setColumnDrop] = useState(null);
+  const body = useRef(null);
+  // Ticking the whole page runs down the rows; a single tick answers at once.
+  const [sweeping, setSweeping] = useState(false);
+  const allTicked = rows.length > 0 && selectedIds.length === rows.length;
+  useEffect(() => {
+    if (!sweeping) return undefined;
+    const timer = setTimeout(() => setSweeping(false), 600);
+    return () => clearTimeout(timer);
+  }, [sweeping]);
+
+  // Another page, filter or sort: the new rows fade in.
+  useEffect(() => {
+    if (rows.length > 0) fadeIn(body.current);
+  }, [rows]);
 
   function endDrag() {
     draggedColumn.current = null;
@@ -53,8 +69,9 @@ export default function LedgerTable({
             <input
               aria-label="选择本页全部记录"
               type="checkbox"
-              checked={rows.length > 0 && selectedIds.length === rows.length}
-              onChange={(event) => onToggleAll(event.target.checked)}
+              checked={allTicked}
+              ref={(box) => { if (box) box.indeterminate = selectedIds.length > 0 && !allTicked; }}
+              onChange={(event) => { setSweeping(true); onToggleAll(event.target.checked); }}
             />
           </th>
           {columns.map((column) => {
@@ -98,11 +115,12 @@ export default function LedgerTable({
           })}
         </tr>
       </thead>
-      <tbody>
-        {rows.map((row) => (
+      <tbody ref={body} className={sweeping ? 'sweeping' : undefined}>
+        {rows.map((row, index) => (
           <tr
             key={row.id}
             className="clickable-row"
+            style={{ '--row': index }}
             tabIndex={0}
             onClick={() => onOpenRow(row.id)}
             onKeyDown={(event) => {
@@ -121,7 +139,13 @@ export default function LedgerTable({
               />
             </td>
             {columns.map((column) => (
-              <td key={column.key} className={column.money ? 'num' : undefined}>{cellContent(column, row)}</td>
+              <td
+                key={column.key}
+                className={[column.money && 'num', column.clip && 'clip', column.key === 'group_name' && 'lead'].filter(Boolean).join(' ') || undefined}
+                title={column.clip ? row[column.key] || undefined : undefined}
+              >
+                {cellContent(column, row)}
+              </td>
             ))}
           </tr>
         ))}

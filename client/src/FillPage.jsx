@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronUp, Search } from 'lucide-react';
 import './app.css';
 import './fill.css';
 import { jsonBody, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
 import { confidenceName } from './kpiRows.js';
 import { beijingTime, money } from './utils.js';
 
@@ -70,7 +71,9 @@ function LineCard({ line, fields, token, onSaved }) {
             {fields.map((field) => (
               <label key={field} className={field === 'remark' ? 'fill-wide' : undefined}>
                 {fieldLabels[field] || field}
-                <input
+                {fieldTypes[field] === 'date' ? (
+                  <DateInput value={form[field]} disabled={busy} onChange={(event) => { setForm({ ...form, [field]: event.target.value }); setDone(''); }} />
+                ) : <input
                   type={fieldTypes[field] || 'text'}
                   inputMode={field === 'actual_monthly_fee' ? 'decimal' : undefined}
                   min={field === 'actual_monthly_fee' ? 0 : undefined}
@@ -79,7 +82,7 @@ function LineCard({ line, fields, token, onSaved }) {
                   value={form[field]}
                   disabled={busy}
                   onChange={(event) => { setForm({ ...form, [field]: event.target.value }); setDone(''); }}
-                />
+                />}
               </label>
             ))}
           </div>

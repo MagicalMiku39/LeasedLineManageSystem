@@ -1,12 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Save, X } from 'lucide-react';
+import { requestJson } from './api.js';
 
-async function request(path, options = {}) {
-  const response = await fetch(`/api/warnings${path}`, options);
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || '邮件操作失败');
-  return value;
-}
+const request = (path, options) => requestJson(`/warnings${path}`, options);
 const json = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const statusLabels = { preview: '已预览', sending: '发送中 / 待核实', queued: '已提交发送', failed: '发送失败', unknown: '状态待核实' };
 

@@ -12,7 +12,7 @@ import { editableFields } from './lib/field-map.js';
 import { ipFields } from './lib/ip-address.js';
 import { compressAssets, compressJson } from './lib/compress.js';
 import { createMonthlyReport } from './lib/monthly-report.js';
-import { importExcel } from './lib/import-excel.js';
+import { createImportJobs } from './lib/import-job.js';
 import { lastImportAt, listBatchChanges, listLineChanges } from './lib/ledger-changes.js';
 import {
   addedStatuses,
@@ -119,6 +119,8 @@ const backups = createBackupService({ db, dbPath });
 // carry the key that opens it.
 const offsite = createOffsiteService({ backups, dir: process.env.OFFSITE_DIR || join(dirname(dbPath), 'offsite') });
 
+// Ledger imports run beside the service, so the pages stay usable meanwhile.
+const imports = createImportJobs();
 const maxLedgerUploadMb = 32;
 const upload = multer({ dest: uploadDir, limits: { fileSize: maxLedgerUploadMb * 1024 * 1024, files: 1 } });
 
@@ -151,6 +153,7 @@ const accessControl = createAccessControl({
 // or the domain is public behind Cloudflare and who gets in is decided there (Cloudflare Access).
 const systemOpenOutside = () => accessControl.enabled || process.env.TRUST_PROXY === 'cloudflare';
 app.use(accessControl.middleware);
+app.use(imports.gate);
 app.use(express.json({ limit: '2mb' }));
 app.use(compressJson());
 
@@ -207,7 +210,7 @@ app.use(['/fill', '/api/fill'], (_req, res, next) => {
 });
 
 // The optional outside port that serves fill links and nothing else.
-const fillPort = createFillPort({ db, distDir, secure: () => httpsEnabled });
+const fillPort = createFillPort({ db, distDir, secure: () => httpsEnabled, gate: imports.gate });
 
 // While the separate fill port is on, fill links are answered there and nowhere else: this app
 // (the main port, and the device certificate port that serves the same app) stops serving them.
@@ -586,15 +589,17 @@ app.post('/api/import', receiveLedgerFile, async (req, res) => {
   // A failed backup is reported but does not hold the import up.
   let backup = null;
   let backupError = '';
-  try {
-    backup = await backups.create('ledger-import', { detail: fileName, createdBy: currentUser(req)?.username || '' });
-  } catch (error) {
-    backupError = error.message;
-    console.error(`Backup before import failed: ${error.message}`);
+  async function before() {
+    try {
+      backup = await backups.create('ledger-import', { detail: fileName, createdBy: currentUser(req)?.username || '' });
+    } catch (error) {
+      backupError = error.message;
+      console.error(`Backup before import failed: ${error.message}`);
+    }
   }
 
   try {
-    const result = importExcel(req.file.path, fileName);
+    const result = await imports.run({ id: req.get('x-progress-id'), filePath: req.file.path, fileName, before });
     arrearsRouter.afterImport();
     res.json({ ...result, forecastSuggestions: kpiRouter.countSuggestions(), backup: backup?.name ?? null, backupError });
   } catch (error) {
@@ -604,6 +609,12 @@ app.post('/api/import', receiveLedgerFile, async (req, res) => {
     // backup made just before), so the file itself is not kept.
     rmSync(req.file.path, { force: true });
   }
+});
+
+// How far an import has come, asked for by the page that started it.
+app.get('/api/import/progress/:id', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(imports.progress(req.params.id));
 });
 
 app.get('/api/imports', (_req, res) => {
@@ -749,7 +760,8 @@ app.get('/api/ledger/export', (req, res) => {
   const workbook = XLSX.utils.book_new();
   const worksheet = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(workbook, worksheet, '台账导出');
-  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  // A whole ledger runs to a hundred megabytes; packed it is half of that.
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true });
   const filename = `leased-line-export-${new Date().toISOString().slice(0, 10)}.xlsx`;
 
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

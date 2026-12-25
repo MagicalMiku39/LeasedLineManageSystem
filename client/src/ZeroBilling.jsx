@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react'
 import { ClipboardCheck, Search, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import { saveWorkbook } from './saveFile.js';
 import { beijingTime, displayMoney, money } from './utils.js';
 
@@ -110,12 +111,7 @@ export default function ZeroBilling({ ref, kpiMode, refreshToken, onOpenLine, on
 
   return (
     <>
-      <section className="operations-heading">
-        <div>
-          <h2>零出账核查</h2>
-          {data && <p className="operations-rule">数据截至 {data.asOf} 导入的台账 · 正常在用、最近半年出账为 0</p>}
-        </div>
-      </section>
+      {data && <PageSide><span className="subtle">数据截至 {data.asOf} 导入的台账 · 正常在用、最近半年出账为 0</span></PageSide>}
       <section className="operations-summary" aria-label="核查概览">
         <div><span>未核查</span><strong className="operations-remind">{data ? count('unchecked') : '—'}</strong></div>
         <div><span>漏出账待处理</span><strong>{data ? count('missing') : '—'}</strong></div>
@@ -123,7 +119,7 @@ export default function ZeroBilling({ ref, kpiMode, refreshToken, onOpenLine, on
         <div><span>以上三项月资费（元）</span><strong>{data ? money(scoped.filter(open).reduce((sum, row) => sum + Math.round(row.monthly_fee * 100), 0) / 100) : '—'}</strong></div>
       </section>
       <div className="operations-filters">
-        <label className="operations-search"><Search size={17} /><input aria-label="搜索零出账专线" placeholder="集团、集团产品编码、专线名称、产品或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+        <label className="operations-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索零出账专线" placeholder="集团、集团产品编码、专线名称、产品或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
         <label>核查结果<select value={result} onChange={(event) => setResult(event.target.value)}><option value="open">不含无需出账</option><option value="all">全部</option>{Object.entries(results).map(([key, label]) => <option key={key} value={key}>{label}（{count(key)}）</option>)}</select></label>
         <label className="ext-check"><input type="checkbox" checked={suspectOnly} onChange={(event) => setSuspectOnly(event.target.checked)} /> 只看有资费且开通满半年</label>
         <span>{loading ? '加载中' : `${rows.length} 条`}</span>

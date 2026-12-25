@@ -1,11 +1,14 @@
 import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, RefreshCw, Search, Upload, X } from 'lucide-react';
-import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
+import { isAbort, jsonBody, requestJson } from './api.js';
 import { arpuNote, DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
 import { GroupedBars } from './charts.jsx';
+import PageFrame from './components/PageHead.jsx';
+import SubTabs from './components/SubTabs.jsx';
 import { confidenceName } from './kpiRows.js';
 import Prospects from './Prospects.jsx';
 import { changeFieldLabels, changeTypeLabel } from './ledgerChanges.js';
+import { saveFromServer } from './saveFile.js';
 import { beijingTime, money } from './utils.js';
 import './operations.css';
 
@@ -23,6 +26,7 @@ const markFilters = [
   { key: 'unlisted', label: '未在全量清单中' }
 ];
 const levels = ['A', 'B', 'C', 'D'];
+const views = [{ key: 'all', label: '全部集团' }, { key: 'prospects', label: '潜客清单' }];
 const lineKinds = { active: '在用', cancelled: '已销户', other: '未开通或回退' };
 const kindRanks = { active: 3, cancelled: 2, other: 1 };
 const strategicStatus = { penetrated: '已渗透', lost: '已流失', untouched: '未渗透' };
@@ -305,6 +309,7 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
+  const [exportError, setExportError] = useState('');
   const refresh = () => setRevision((value) => value + 1);
 
   // Another page opens one group's profile; a click on the menu comes back to the list.
@@ -327,9 +332,9 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
     refresh,
     openImport: () => { setCode(null); setTab('all'); setImporting(true); },
     exportData: () => {
-      window.location.href = tab === 'prospects' && !code && prospectQuery
-        ? `${apiBase}/groups/prospects/export?${prospectQuery}`
-        : `${apiBase}/groups/export?${filterQuery}`;
+      setExportError('');
+      saveFromServer(tab === 'prospects' && !code && prospectQuery ? `/groups/prospects/export?${prospectQuery}` : `/groups/export?${filterQuery}`, '集团清单.xlsx')
+        .catch((failure) => setExportError(`导出失败：${failure.message}`));
     }
   }), [filterQuery, tab, code, prospectQuery]);
 
@@ -339,35 +344,30 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const pick = (setter) => (event) => { setter(event.target.value); setPage(1); };
   const failure = code ? profile.error : tab === 'all' ? list.error : '';
+  // A tab always leads to its list, also from a group's profile.
+  function openView(next) {
+    setCode(null);
+    setTab(next);
+    if (next === 'prospects') setImporting(false);
+  }
 
   return (
+    <PageFrame
+      title="集团"
+      tabs={<SubTabs label="集团" items={views} active={tab} onChange={openView} />}
+      side={!code && imported && (
+        <span className="subtle" title={`全量集团清单：${imported.file_name || '未命名'}，${count(imported.row_count)} 个集团`}>
+          {imported.data_month ? `全量清单 ${dataMonth(imported.data_month)} · ` : '全量清单 '}{beijingTime(imported.imported_at)} 导入
+        </span>
+      )}
+    >
     <main className="revenue-page groups-page">
-      <div className="rev-toolbar">
+      {code && (
         <div className="rev-breadcrumbs">
-          <button onClick={() => setCode(null)}>集团</button>
-          {code && <><ChevronRight size={14} /><span>集团档案</span></>}
-        </div>
-        {!code && (
-          <div className="rev-segment" role="group" aria-label="集团视图">
-            <button aria-pressed={tab === 'all'} onClick={() => setTab('all')}>全部集团</button>
-            <button aria-pressed={tab === 'prospects'} onClick={() => { setTab('prospects'); setImporting(false); }}>潜客清单</button>
-          </div>
-        )}
-      </div>
-      {!code && tab === 'prospects' && (
-        <div className="rev-context">
-          <span>潜客 = 没有在用专线的集团：未开通（台账中没有专线）和已流失（曾有专线，现已全部销户）</span>
-          <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'} · 跟进标记按集团编码保存，重新导入全量清单后保留</span>
+          <button onClick={() => setCode(null)}>{tab === 'prospects' ? '潜客清单' : '全部集团'}</button><ChevronRight size={14} /><span>集团档案</span>
         </div>
       )}
-      {!code && tab === 'all' && (
-        <div className="rev-context">
-          <span>{imported
-            ? `全量集团清单：${imported.file_name || '未命名'} · ${count(imported.row_count)} 个集团${imported.data_month ? ` · 数据月份 ${dataMonth(imported.data_month)}` : ''} · ${beijingTime(imported.imported_at)} 导入`
-            : '还没有导入全量集团清单，当前只有台账中的集团。点击顶部“导入 Excel”导入。'}</span>
-          <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'} · 客户经理以台账为准，台账没有专线的集团用清单中的客户经理</span>
-        </div>
-      )}
+      {!code && tab === 'all' && data && !imported && <Notice>还没有导入全量集团清单，当前只有台账中的集团。点击顶部“导入 Excel”导入。</Notice>}
       {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
       {importing && !code && (
         <ImportPanel
@@ -380,8 +380,10 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
           }}
         />
       )}
+      {exportError && <Notice error>{exportError}</Notice>}
       {failure && <Notice error>{failure}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
 
+      <div className="view-in" key={code || tab}>
       {code ? (
         profile.data ? <Profile data={profile.data} code={code} revision={stamp} onOpenLine={onOpenLine} /> : profile.loading ? <Loader /> : null
       ) : tab === 'prospects' ? (
@@ -453,8 +455,11 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
               </div>
             )}
           </section>
+          <div className="rev-footnote"><span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span><span>客户经理以台账为准，台账没有专线的集团用清单中的客户经理</span></div>
         </>
       )}
+      </div>
     </main>
+    </PageFrame>
   );
 }

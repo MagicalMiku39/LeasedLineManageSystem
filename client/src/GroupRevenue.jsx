@@ -1,7 +1,11 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, Building2, ChevronLeft, ChevronRight, FileSpreadsheet, History, ListChecks, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload, UsersRound, X, Pencil, CircleAlert, TrendingDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, FileSpreadsheet, Plus, RefreshCw, Save, Search, Settings2, Trash2, Upload, X, Pencil, CircleAlert } from 'lucide-react';
 import './revenue.css';
+import { requestJson } from './api.js';
 import { GroupedBars } from './charts.jsx';
+import DateInput from './components/DateInput.jsx';
+import PageFrame from './components/PageHead.jsx';
+import SubTabs from './components/SubTabs.jsx';
 import { saveWorkbook } from './saveFile.js';
 
 const format = (value) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -10,14 +14,7 @@ const signed = (value) => value == null ? '—' : `${value > 0 ? '+' : ''}${form
 const tone = (value) => value > 0 ? 'rev-positive' : value < 0 ? 'rev-negative' : '';
 const date = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 
-async function request(path, options = {}) {
-  const response = await fetch(`/api/revenue${path}`, options);
-  const text = await response.text();
-  let data;
-  try { data = JSON.parse(text); } catch { throw new Error('接口返回异常，请确认服务已更新并重新启动'); }
-  if (!response.ok) throw new Error(response.status === 401 ? '登录已过期，请重新登录' : data.error || '请求失败');
-  return data;
-}
+const request = (path, options) => requestJson(`/revenue${path}`, options);
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 function useResource(path, revision) {
@@ -103,7 +100,7 @@ function Trend({ rows }) {
 function ManagerPicker({ options, selected, onChange }) {
   const [search, setSearch] = useState('');
   const count = options.filter((item) => selected.includes(item.id)).length;
-  return <details className="rev-picker"><summary><UsersRound size={16} />{selected.length ? count ? `客户经理 · ${count}` : '默认名单无匹配' : '全部客户经理'}</summary><div className="rev-picker-menu">
+  return <details className="rev-picker"><summary>选择客户经理{count > 0 && <span className="count-badge">{count}</span>}</summary><div className="rev-picker-menu">
     <div className="rev-picker-tools"><input aria-label="搜索客户经理" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="姓名或工号" /><button onClick={() => onChange([])}>查看全部</button></div>
     <div className="rev-picker-options">{options.filter((item) => `${item.name} ${item.id}`.includes(search)).map((item) => <label key={item.id}><input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => onChange(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} /><span>{item.name || '未填写'}<small>{item.id || '无工号'}</small></span></label>)}</div>
   </div></details>;
@@ -161,12 +158,12 @@ function ServiceForm({ service, groupCode, month, rows, onSaved, onClose }) {
     <div className="rev-section-heading"><h3>{service ? '编辑延伸服务' : '登记延伸服务'}</h3><button type="button" title="关闭登记" aria-label="关闭登记" disabled={busy} onClick={onClose}><X size={16} /></button></div>
     <div className="rev-form-grid">
       <label>服务名称<input required maxLength={200} value={form.name} onChange={(event) => update('name', event.target.value)} /></label>
-      <label>收入所属月<input type="month" required value={form.month} onChange={(event) => { update('month', event.target.value); update('sourceRowId', ''); }} /></label>
+      <label>收入所属月<DateInput type="month" required value={form.month} onChange={(event) => { update('month', event.target.value); update('sourceRowId', ''); }} /></label>
       <label>含税出账金额<input type="number" required step="0.01" value={form.grossAmount} onChange={(event) => update('grossAmount', event.target.value)} /></label>
       <div className="rev-form-output"><span>预计信息化收入 · 税率 6%</span><strong>{form.grossAmount === '' ? '—' : format(Number(form.grossAmount) / 1.06)}</strong></div>
       <label>报表是否已包含<select value={form.coverage} onChange={(event) => { update('coverage', event.target.value); update('confirmed', false); update('sourceRowId', ''); }}><option value="pending">待核验</option><option value="included">报表已包含</option><option value="excluded">报表未包含</option></select></label>
       <label>服务频次<select value={form.frequency} onChange={(event) => update('frequency', event.target.value)}><option value="once">单次</option><option value="monthly">按月</option></select></label>
-      {form.frequency === 'monthly' && <label>有效截止月<input type="month" min={form.month} value={form.endMonth || ''} onChange={(event) => update('endMonth', event.target.value)} /></label>}
+      {form.frequency === 'monthly' && <label>有效截止月<DateInput type="month" min={form.month} value={form.endMonth || ''} onChange={(event) => update('endMonth', event.target.value)} /></label>}
       {form.coverage !== 'excluded' && <label>关联报表源行<select value={form.sourceRowId || ''} onChange={(event) => update('sourceRowId', event.target.value)}><option value="">未关联</option>{form.month === month && rows.map((row) => <option key={row.id} value={row.id}>第 {row.rowNumber} 行 · {row.productName} · {format(row.revenue)}</option>)}</select></label>}
       <label className="rev-form-wide">备注及依据<textarea rows={2} maxLength={4000} value={form.remark} onChange={(event) => update('remark', event.target.value)} /></label>
     </div>
@@ -274,6 +271,13 @@ function AlertsView({ data, threshold, onThreshold, onOpen, onOpenGroup }) {
   </section>;
 }
 
+const views = [
+  { key: 'managers', label: '客户经理' },
+  { key: 'groups', label: '集团' },
+  { key: 'alerts', label: '收入异动' },
+  { key: 'history', label: '收入导入记录' }
+];
+
 export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManagers, onOpenLine, refreshToken, onOpenGroup }) {
   const [revision, setRevision] = useState(0), [month, setMonth] = useState(''), [selected, setSelected] = useState(null);
   const [view, setView] = useState('managers'), [manager, setManager] = useState(null), [group, setGroup] = useState(null);
@@ -365,25 +369,34 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
       } catch (failure) { setError(failure.message || '收入导出失败，请重试'); }
     }
   }));
-  return <main className="revenue-page">
-    <div className="rev-toolbar"><div className="rev-breadcrumbs"><button onClick={() => { setGroup(null); setManager(null); setView('managers'); }}>收入总览</button>{(manager !== null || group) && <><ChevronRight size={14} /><button onClick={() => { setGroup(null); if (view !== 'alerts') setView('groups'); }}>{managers.find((item) => item.id === manager)?.name || (view === 'alerts' ? '收入异动' : '集团列表')}</button></>}{group && <><ChevronRight size={14} /><span>集团详情</span></>}</div>
-      <div className="rev-toolbar-actions"><label className="rev-month">收入月份<select aria-label="收入月份" disabled={!meta.data?.months.length} value={month} onChange={(event) => { setMonth(event.target.value); setMessage(''); }}><option value="" disabled>暂无收入月份</option>{meta.data?.months.map((item) => <option key={item}>{item}</option>)}</select></label><button title="核对设置" aria-label="核对设置" onClick={() => setSettingsOpen(!settingsOpen)}><Settings2 size={16} /></button></div>
-    </div>
-    <div className="rev-context"><span>信息化收入 · 原表金额单位</span><span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'} · 报表收入：全部产品</span></div>
+  // A tab always leads to its own list, also from a manager or group opened inside another.
+  function openView(next) {
+    setGroup(null);
+    setManager(null);
+    setView(next);
+  }
+  const hasMonths = Boolean(meta.data?.months.length);
+  const side = <>
+    <label className="rev-month">收入月份<select aria-label="收入月份" disabled={!hasMonths} value={month} onChange={(event) => { setMonth(event.target.value); setMessage(''); }}><option value="" disabled>暂无收入月份</option>{meta.data?.months.map((item) => <option key={item}>{item}</option>)}</select></label>
+    <button type="button" className="icon-button" title="核对设置" aria-label="核对设置" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}><Settings2 size={16} /></button>
+  </>;
+  return <PageFrame title="集团收入" tabs={<SubTabs label="集团收入" items={views} active={view} onChange={openView} />} side={side}><main className="revenue-page">
+    {(manager !== null || group) && <div className="rev-breadcrumbs"><button onClick={() => openView('managers')}>收入总览</button><><ChevronRight size={14} /><button onClick={() => { setGroup(null); if (view !== 'alerts') setView('groups'); }}>{managers.find((item) => item.id === manager)?.name || (view === 'alerts' ? '收入异动' : '集团列表')}</button></>{group && <><ChevronRight size={14} /><span>集团详情</span></>}</div>}
     {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
     {error && <Notice error>{error}</Notice>}
     {settingsOpen && <form className="rev-settings" onSubmit={saveSettings}><label>舍入容差（原表金额单位）<input type="number" step="0.01" min="0" required value={tolerance} onChange={(event) => setTolerance(event.target.value)} /></label><button className="primary" disabled={settingBusy}><Save size={16} />保存</button>{settings.error && <Notice error>{settings.error}</Notice>}</form>}
     {importing && <ImportPanel onClose={() => setImporting(false)} onDone={(result) => { setImporting(false); setMessage(`导入完成：${result.months.join('、')}。报表明细已保存，展示范围以当前客户经理筛选为准。导入前已自动备份，导错了可以在“设置 → 数据备份”中选择“集团收入”回退。${result.invalidatedServices ? `${result.invalidatedServices} 项延伸服务需复核。` : ''}`); setMonth([...result.months].sort().at(-1)); setGroup(null); refresh(); }} />}
     {failure && <Notice error>{failure}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
-    {loading ? <Loader /> : !meta.data?.months.length ? <section className="rev-empty"><FileSpreadsheet size={42} strokeWidth={1.3} /><h2>暂无集团收入</h2><p>7、8、9 月报表导入后将在这里展示。</p></section> : group ? detail.data && <GroupDetail onOpenGroup={onOpenGroup} data={detail.data} month={month} onOpenLine={onOpenLine} onRefresh={refresh} /> : <>
-      <div className="rev-view-controls"><div className="rev-segment" role="group" aria-label="收入视图"><button aria-pressed={view === 'managers'} onClick={() => { setView('managers'); setManager(null); }}><UsersRound size={16} />客户经理</button><button aria-pressed={view === 'groups'} onClick={() => { setView('groups'); setManager(null); }}><Building2 size={16} />集团</button><button aria-pressed={view === 'alerts'} onClick={() => { setView('alerts'); setManager(null); }}><TrendingDown size={16} />收入异动</button><button aria-pressed={view === 'history'} onClick={() => setView('history')}><History size={16} />收入导入记录</button></div>{view !== 'history' && <ManagerPicker options={managers} selected={selected || []} onChange={(values) => { setSelected(values); setManager(null); }} />}</div>
-      {view !== 'history' && <div className="rev-manager-scope" role="status" aria-label="客户经理筛选范围">
-        <span>{scopedManagerIds.length ? scopedManagers.length ? `当前范围：${manager !== null ? scopedManagers[0].name : `已选 ${scopedManagers.length} 位客户经理`}，未选经理的集团未显示` : '当前范围：所选客户经理在收入报表中无匹配记录' : '当前范围：全部客户经理'}</span>
-        <div className="rev-scope-actions" role="group" aria-label="客户经理快捷筛选">
-          <button aria-pressed={scopedManagerIds.length === 0} onClick={() => { setSelected([]); setManager(null); }}><UsersRound size={15} />查看全部客户经理</button>
-          <button aria-pressed={scopedManagerIds.length === defaultManagerIds.length && defaultManagerIds.every((id) => scopedManagerIds.includes(id))} onClick={() => { setSelected(defaultManagerIds); setManager(null); }}><ListChecks size={15} />指定18位客户经理</button>
-        </div>
-      </div>}
+    {hasMonths && !group && view !== 'history' && <div className="rev-scope">
+      <div className="rev-segment" role="group" aria-label="客户经理快捷筛选">
+        <button aria-pressed={scopedManagerIds.length === defaultManagerIds.length && defaultManagerIds.every((id) => scopedManagerIds.includes(id))} onClick={() => { setSelected(defaultManagerIds); setManager(null); }}>指定18位客户经理</button>
+        <button aria-pressed={scopedManagerIds.length === 0} onClick={() => { setSelected([]); setManager(null); }}>全部客户经理</button>
+      </div>
+      <ManagerPicker options={managers} selected={selected || []} onChange={(values) => { setSelected(values); setManager(null); }} />
+      <span role="status" aria-label="客户经理筛选范围">{scopedManagerIds.length ? scopedManagers.length ? `${manager !== null ? `只看${scopedManagers[0].name}` : `已选 ${scopedManagers.length} 位客户经理`}，其他经理的集团未显示` : '所选客户经理在收入报表中没有记录' : ''}</span>
+    </div>}
+    <div className="view-in" key={`${view}|${manager ?? ''}|${group ?? ''}`}>
+    {loading ? <Loader /> : !hasMonths ? <section className="rev-empty"><FileSpreadsheet size={42} strokeWidth={1.3} /><h2>暂无集团收入</h2><p>7、8、9 月报表导入后将在这里展示。</p></section> : group ? detail.data && <GroupDetail onOpenGroup={onOpenGroup} data={detail.data} month={month} onOpenLine={onOpenLine} onRefresh={refresh} /> : <>
       {view === 'history' ? <section className="rev-section"><DataTable rows={meta.data.batches} rowKey="id" initialSort="createdAt" columns={[
         { key: 'fileName', label: '文件名称' }, { key: 'months', label: '收入月份' }, { key: 'rowCount', label: '明细行数', numeric: true },
         { key: 'status', label: '状态', render: (row) => row.status === 'preview' ? '预览（未计入）' : row.activeMonths ? '已导入' : '历史版本' },
@@ -402,8 +415,9 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, defaultManag
             { key: 'needsReviewCount', label: '服务待复核', numeric: true }
           ]} />}
         </section>
-        <div className="rev-footnote"><span>覆盖 {meta.data.months.length} 个月 · 本月所选集团 {data.summary.groupCount} 个</span><span>全报表无集团收入 {format(data.summary.ungroupedRevenue)}，单列保留</span></div>
+        <div className="rev-footnote"><span>覆盖 {meta.data.months.length} 个月 · 本月所选集团 {data.summary.groupCount} 个</span><span>信息化收入，金额单位同原报表；台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}，报表收入：全部产品</span><span>全报表无集团收入 {format(data.summary.ungroupedRevenue)}，单列保留</span></div>
       </>}
     </>}
-  </main>;
+    </div>
+  </main></PageFrame>;
 }

@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ListChecks, UsersRound } from 'lucide-react';
 import { isAbort, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import MultiSelectFilter from './components/MultiSelectFilter.jsx';
+import PageFrame from './components/PageHead.jsx';
 import { defaultManagers } from './ledger/config.js';
 import { money, netClass, signedMoney, signedNumber } from './utils.js';
 
@@ -131,8 +132,8 @@ function ManagerLines({ manager, month, kpiMode, onOpenLine, onOpenGroup, onClos
           {periods.map((item) => (
             <button key={item.key} type="button" aria-pressed={period === item.key} onClick={() => setPeriod(item.key)}>{item.label}</button>
           ))}
-          <button type="button" onClick={onClose}>收起</button>
         </div>
+        <button type="button" onClick={onClose}>收起</button>
       </div>
       <InlineError message={state.error} onRetry={() => setRevision((value) => value + 1)} />
       {state.loading && !state.data && <p className="manager-lines-sum" role="status">正在读取明细…</p>}
@@ -178,16 +179,21 @@ export default function ManagerDashboard({
   const managerOptions = [...new Set([...defaultManagers, ...(options.managers || []), ...selectedManagers])];
 
   return (
-    <main className="page manager-page">
-      <div className="page-heading">
-        <h2>客户经理规模与收入净增</h2>
-      </div>
-
-      <section className="manager-controls" aria-label="客户经理统计条件">
+    <PageFrame
+      title="客户经理"
+      side={(
         <label className="month-field">
           统计月份
-          <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
+          <DateInput type="month" value={month} clearable={false} onChange={(event) => setMonth(event.target.value)} />
         </label>
+      )}
+    >
+    <main className="page manager-page" aria-label="客户经理规模与收入净增">
+      <section className="manager-controls" aria-label="客户经理统计条件">
+        <div className="scope-actions" role="group" aria-label="客户经理快捷筛选">
+          <button type="button" aria-pressed={showingDefaults} onClick={() => setSelectedManagers([...defaultManagers])}>指定18位客户经理</button>
+          <button type="button" aria-pressed={showingAll} onClick={() => setSelectedManagers([])}>全部客户经理</button>
+        </div>
         <label className="select-field">
           从高到低排序
           <select value={sort} onChange={(event) => setSort(event.target.value)}>
@@ -203,14 +209,6 @@ export default function ManagerDashboard({
           options={managerOptions}
           onChange={setSelectedManagers}
         />
-        <div className="scope-actions" role="group" aria-label="客户经理快捷筛选">
-          <button type="button" aria-pressed={showingAll} onClick={() => setSelectedManagers([])}>
-            <UsersRound size={15} /> 查看全部客户经理
-          </button>
-          <button type="button" aria-pressed={showingDefaults} onClick={() => setSelectedManagers([...defaultManagers])}>
-            <ListChecks size={15} /> 指定18位客户经理
-          </button>
-        </div>
       </section>
 
       <InlineError message={error} onRetry={reload} />
@@ -218,8 +216,8 @@ export default function ManagerDashboard({
       <section className="table-shell manager-table-shell">
         <div className="table-title">
           <div className="table-title-left">
-            <span className="table-count">客户经理排名</span>
-            <strong>{showingAll ? '全部客户经理' : `已选 ${selectedManagers.length} 人`}</strong>
+            <span className="table-count">规模与收入净增</span>
+            {!showingAll && !showingDefaults && <strong>已选 {selectedManagers.length} 人</strong>}
             {loading && <em>加载中</em>}
           </div>
           <span className="subtle">
@@ -299,5 +297,6 @@ export default function ManagerDashboard({
         />
       )}
     </main>
+    </PageFrame>
   );
 }

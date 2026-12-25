@@ -1,7 +1,8 @@
 import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
-import { Building2, ChevronRight, Download, FileSpreadsheet, ListChecks, RefreshCw, Search, Upload, UsersRound, X } from 'lucide-react';
+import { ChevronRight, Download, FileSpreadsheet, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
 import { DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import { defaultManagers } from './ledger/config.js';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
 import { beijingTime, money } from './utils.js';
@@ -287,17 +288,15 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
 
   return (
     <div className="revenue-page strategic-page">
-      <div className="rev-toolbar">
+      {list && <PageSide><span className="subtle" title={`战客清单：${list.file_name || '未命名'}`}>战客清单 {list.row_count} 个集团 · {beijingTime(list.imported_at)} 导入</span></PageSide>}
+      {!list && standIn && <PageSide><span className="subtle" title="尚未单独导入战客清单；导入后以战客清单为准">取自全量清单中标识为“战客”的 {overview.data.summary.total} 个集团</span></PageSide>}
+      {(manager !== null || group) && (
         <div className="rev-breadcrumbs">
           <button onClick={() => { setGroup(null); setManager(null); }}>战客总览</button>
           {manager !== null && <><ChevronRight size={14} /><button onClick={() => setGroup(null)}>{manager || '未填写客户经理'}</button></>}
           {group && <><ChevronRight size={14} /><span>集团详情</span></>}
         </div>
-      </div>
-      <div className="rev-context">
-        <span>{list ? `战客清单：${list.file_name || '未命名'} · ${list.row_count} 个集团 · ${beijingTime(list.imported_at)} 导入` : standIn ? `尚未单独导入战客清单，当前使用全量集团清单中标识为“战客”的 ${overview.data.summary.total} 个集团；导入战客清单后以战客清单为准` : '还没有导入战客清单'}</span>
-        <span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'} · 在网 = 正常在用、停机执行中、停机</span>
-      </div>
+      )}
       {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
       {exportError && <Notice error>{exportError}</Notice>}
       {importing && (
@@ -323,18 +322,16 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
         </section>
       ) : overview.data && (
         <>
-          <div className="rev-view-controls">
+          <div className="rev-scope">
             <div className="rev-segment" role="group" aria-label="渗透视图">
-              <button aria-pressed={view === 'managers' && manager === null} onClick={() => switchView('managers')}><UsersRound size={16} />客户经理</button>
-              <button aria-pressed={view === 'groups' || manager !== null} onClick={() => switchView('groups')}><Building2 size={16} />集团</button>
+              <button aria-pressed={view === 'managers' && manager === null} onClick={() => switchView('managers')}>按客户经理</button>
+              <button aria-pressed={view === 'groups' || manager !== null} onClick={() => switchView('groups')}>按集团</button>
             </div>
-          </div>
-          <div className="rev-manager-scope" role="status" aria-label="客户经理筛选范围">
-            <span>{manager !== null ? `当前范围：${manager || '未填写客户经理'}` : onlyDefaults ? '当前范围：指定 18 位客户经理，其他客户经理的集团未显示' : '当前范围：全部客户经理'}</span>
-            <div className="rev-scope-actions" role="group" aria-label="客户经理快捷筛选">
-              <button aria-pressed={manager === null && !onlyDefaults} onClick={() => { setOnlyDefaults(false); setManager(null); }}><UsersRound size={15} />查看全部客户经理</button>
-              <button aria-pressed={manager === null && onlyDefaults} onClick={() => { setOnlyDefaults(true); setManager(null); }}><ListChecks size={15} />指定18位客户经理</button>
+            <div className="rev-segment" role="group" aria-label="客户经理快捷筛选">
+              <button aria-pressed={manager === null && onlyDefaults} onClick={() => { setOnlyDefaults(true); setManager(null); }}>指定18位客户经理</button>
+              <button aria-pressed={manager === null && !onlyDefaults} onClick={() => { setOnlyDefaults(false); setManager(null); }}>全部客户经理</button>
             </div>
+            <span role="status">{manager !== null ? `只看 ${manager || '未填写客户经理'}` : onlyDefaults ? '其他客户经理的集团未显示' : ''}</span>
           </div>
 
           <section className="rev-metrics" aria-label="渗透概览">
@@ -389,6 +386,7 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
               ]} empty={keyword ? '没有符合搜索的集团' : '这一类没有集团'} />
             </section>
           )}
+          <div className="rev-footnote"><span>台账范围：{kpiMode ? 'KPI 十类产品' : '全部产品'}</span><span>在网：正常在用、停机执行中、停机</span></div>
         </>
       )}
     </div>

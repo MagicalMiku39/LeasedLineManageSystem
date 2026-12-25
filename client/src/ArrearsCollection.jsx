@@ -3,6 +3,7 @@ import { BellOff, Check, Mail, MailPlus, Search } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
 import { InlineError } from './components/Feedback.jsx';
+import { PageSide } from './components/PageHead.jsx';
 import { saveWorkbook } from './saveFile.js';
 import { beijingTime, displayMoney, money } from './utils.js';
 import { WarningDigestDialog, WarningMailDialog, WarningMailSettings } from './WarningMail.jsx';
@@ -132,16 +133,13 @@ export default function ArrearsCollection({ ref, kpiMode, refreshToken, onOpenLi
 
   return (
     <>
-      <section className="operations-heading">
-        <div>
-          <h2>在用欠费催缴</h2>
-          {data && <p className="operations-rule">数据截至 {data.asOf} 导入的台账</p>}
-        </div>
+      <PageSide>
+        {data && <span className="subtle">数据截至 {data.asOf} 导入的台账</span>}
         <div className="scope-actions" role="group" aria-label="显示方式">
           <button type="button" aria-pressed={view === 'groups'} onClick={() => setView('groups')}>按集团</button>
           <button type="button" aria-pressed={view === 'lines'} onClick={() => setView('lines')}>按专线</button>
         </div>
-      </section>
+      </PageSide>
       <section className="operations-summary" aria-label="欠费概览">
         <div><span>欠费专线</span><strong>{data ? all.length : '—'}</strong></div>
         <div><span>涉及集团</span><strong>{data ? new Set(all.map((row) => row.group_code).filter(Boolean)).size : '—'}</strong></div>
@@ -156,7 +154,7 @@ export default function ArrearsCollection({ ref, kpiMode, refreshToken, onOpenLi
         </section>
       )}
       <div className="operations-filters">
-        <label className="operations-search"><Search size={17} /><input aria-label="搜索欠费专线" placeholder="集团、集团产品编码、账户或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+        <label className="operations-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索欠费专线" placeholder="集团、集团产品编码、账户或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
         <label>标注<select value={mark} onChange={(event) => setMark(event.target.value)}><option value="active">不含忽略</option><option value="all">全部</option>{Object.entries(markLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label>状态<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">全部</option><option value="正常在用">正常在用</option><option value="停机执行中">停机执行中</option></select></label>
         <span>{loading ? '加载中' : view === 'groups' ? `${groups.length} 个集团 · ${rows.length} 条` : `${rows.length} 条`}</span>

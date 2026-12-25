@@ -1,9 +1,11 @@
 import React, { useEffect, useRef } from 'react';
+import { useSlidingMarker } from './motion.js';
 
 // The second-level switch under a top menu (运营中心's sections, 台账 / 导入记录). On a narrow
 // screen the row scrolls, and it keeps the selected one in view.
 export default function SubTabs({ label, items, active, onChange }) {
   const nav = useRef(null);
+  const marker = useSlidingMarker(nav, active);
 
   useEffect(() => {
     const row = nav.current;
@@ -29,6 +31,7 @@ export default function SubTabs({ label, items, active, onChange }) {
           {item.label}
         </button>
       ))}
+      {marker && <span className="tab-marker" style={marker} aria-hidden="true" />}
     </nav>
   );
 }

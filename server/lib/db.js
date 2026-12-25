@@ -13,6 +13,8 @@ mkdirSync(dirname(dbPath), { recursive: true });
 
 export const db = new DatabaseSync(dbPath);
 db.exec('PRAGMA journal_mode = WAL;');
+// An import writes over a connection of its own (import-worker.js): wait for it rather than fail.
+db.exec('PRAGMA busy_timeout = 60000;');
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec(schemaSql);
 // Hand-kept IP addresses, added after the table was first made.

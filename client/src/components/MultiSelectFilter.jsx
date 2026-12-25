@@ -37,7 +37,8 @@ export default function MultiSelectFilter({ value, onChange, options, label, cle
       }}
     >
       <summary aria-label={selected.length > 0 ? `${label}，已选 ${selected.length} 项` : label}>
-        {selected.length > 0 ? `${label}（${selected.length}）` : label}
+        <span>{label}</span>
+        {selected.length > 0 && <span className="count-badge">{selected.length}</span>}
       </summary>
       <div className="multi-select-menu">
         <div className="multi-select-actions">

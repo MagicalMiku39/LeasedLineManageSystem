@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Fingerprint, KeyRound, Play, SearchCheck, Server } from 'lucide-react';
+import { Copy, Fingerprint, KeyRound, Play, SearchCheck, Server, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
 import { authorizeCommands, fingerprintCommand } from './offsiteCommands.js';
@@ -64,7 +64,7 @@ export default function OffsiteBackup({ reloadKey, onCode }) {
 
   if (!data) return loadError ? <InlineError message={loadError} onRetry={reload} /> : <p className="subtle settings-first" role="status">正在读取…</p>;
 
-  const { settings, state, running } = data;
+  const { settings, state, running, progress } = data;
   const form = editing || !data.configured;
   const change = (field) => (event) => {
     setDraft({ ...draft, [field]: event.target.value });
@@ -137,11 +137,12 @@ export default function OffsiteBackup({ reloadKey, onCode }) {
   }
 
   const status = !data.configured ? { text: '未设置', className: 'net-zero' }
-    : running ? { text: runningText[running], className: 'net-zero' }
+    : running ? { text: `${runningText[running]}${progress ? `已取回 ${(progress.received / 1048576).toFixed(1)} / ${megabytes(progress.size)}` : ''}`, className: 'net-zero' }
       : !settings.enabled ? { text: '已保存，还没有开启', className: 'net-zero' }
         : data.alert || state.error ? { text: data.alert || `上次没有成功：${state.error}`, className: 'net-negative' }
           : { text: '每日自动进行', className: 'net-positive' };
   const locked = Boolean(busy || running);
+  const checking = running === 'verify';
 
   return (
     <>
@@ -202,8 +203,10 @@ export default function OffsiteBackup({ reloadKey, onCode }) {
           <button type="button" disabled={locked} onClick={test}><Server size={16} /> {busy === 'test' ? '正在测试…' : '测试连接'}</button>
           {settings.enabled ? (
             <>
-              <button type="button" disabled={locked} onClick={() => start('verify')}><SearchCheck size={16} /> 取回检查</button>
-              <button type="button" disabled={locked} onClick={() => start('run')}><Play size={16} /> 立即备份</button>
+              {checking
+                ? <button type="button" disabled={Boolean(busy)} title="已取回的部分会保留，下次接着取" onClick={() => start('verify/cancel')}><X size={16} /> 停止检查</button>
+                : <button type="button" disabled={locked} onClick={() => start('verify')}><SearchCheck size={16} /> 取回检查</button>}
+              <button type="button" disabled={Boolean(busy) || (locked && !checking)} title={checking ? '先备份，完成后接着检查' : undefined} onClick={() => start('run')}><Play size={16} /> 立即备份</button>
               <button type="button" disabled={locked} onClick={() => setEnabled(false)}>停止</button>
             </>
           ) : <button type="button" className="primary" disabled={locked} onClick={() => setEnabled(true)}>开启每日备份</button>}

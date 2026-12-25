@@ -1,6 +1,9 @@
 import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { Bell, BellOff, Mail, MailPlus, Search } from 'lucide-react';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
+import { isAbort, jsonBody, requestJson } from './api.js';
+import DateInput from './components/DateInput.jsx';
+import PageFrame, { PageSide } from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import ArrearsCollection from './ArrearsCollection.jsx';
 import KpiAchievement from './KpiAchievement.jsx';
@@ -31,8 +34,8 @@ const sections = [
 // The operations centre: a sub-menu over its sections. The shared top-bar refresh, export and
 // (where a section has its own list to import) import act on the section that is open.
 export default function Operations({ ref, kpiMode, refreshToken, onOpenLine, section = 'warnings', onSectionChange, strategicFocus, onNavigate, onOpenGroup, kpiPrefill }) {
-  return <main className="operations-page">
-    <SubTabs label="运营中心" items={sections} active={section} onChange={(key) => onSectionChange?.(key)} />
+  const tabs = <SubTabs label="运营中心" items={sections} active={section} onChange={(key) => onSectionChange?.(key)} />;
+  return <PageFrame title="运营中心" tabs={tabs}><main key={section} className="operations-page" aria-label={sections.find((item) => item.key === section)?.label}>
     {section === 'kpi' && <KpiAchievement ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenGroup={onOpenGroup} prefill={kpiPrefill} />}
     {section === 'strategic' && <StrategicCustomers ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} focus={strategicFocus} onOpenGroup={onOpenGroup} />}
     {section === 'arrears' && <ArrearsCollection ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} />}
@@ -40,7 +43,7 @@ export default function Operations({ ref, kpiMode, refreshToken, onOpenLine, sec
     {section === 'share' && <ShareLinks ref={ref} refreshToken={refreshToken} />}
     {section === 'overview' && <Workbench ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onNavigate={onNavigate} />}
     {section === 'warnings' && <ArrearsWarnings ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} />}
-  </main>;
+  </main></PageFrame>;
 }
 
 function ArrearsWarnings({ ref, kpiMode, refreshToken, onOpenLine, onOpenGroup }) {
@@ -61,12 +64,9 @@ function ArrearsWarnings({ ref, kpiMode, refreshToken, onOpenLine, onOpenGroup }
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(`/api/warnings?${new URLSearchParams({ asOf, kpiMode: kpiMode ? '1' : '0' })}`, { signal: controller.signal })
-      .then(async (response) => {
-        const value = await response.json();
-        if (!response.ok) throw new Error(value.error || '预警加载失败');
-        setData(value);
-      }).catch((err) => { if (err.name !== 'AbortError') { setError(err.message); setData(null); } })
+    requestJson(`/warnings?${new URLSearchParams({ asOf, kpiMode: kpiMode ? '1' : '0' })}`, { signal: controller.signal })
+      .then(setData)
+      .catch((err) => { if (!isAbort(err)) { setError(err.message); setData(null); } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [asOf, kpiMode, refreshToken, revision]);
@@ -100,18 +100,13 @@ function ArrearsWarnings({ ref, kpiMode, refreshToken, onOpenLine, onOpenGroup }
     setSaving(row.id);
     setError('');
     try {
-      const response = await fetch(`/api/warnings/${row.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mark: next }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || '标注保存失败');
+      const result = await requestJson(`/warnings/${row.id}`, jsonBody('PATCH', { mark: next }));
       setData((current) => current && ({ ...current, rows: current.rows.map((item) => item.id === row.id ? { ...item, mark: result.mark } : item) }));
     } catch (err) { setError(err.message); }
     finally { setSaving(null); }
   }
   return <>
-    <section className="operations-heading">
-      <div><h2>欠费销户预警</h2></div>
-      <label>统计日期<input type="date" value={asOf} disabled={saving !== null} onChange={(event) => event.target.value && setAsOf(event.target.value)} /></label>
-    </section>
+    <PageSide><label className="month-field">统计日期<DateInput value={asOf} clearable={false} disabled={saving !== null} onChange={(event) => setAsOf(event.target.value)} /></label></PageSide>
     <section className="operations-summary" aria-label="预警概览">
       <div><span>预警专线</span><strong>{loading ? '—' : data?.rows.length ?? '—'}</strong></div>
       <div><span>涉及集团</span><strong>{loading || !data ? '—' : new Set(data.rows.map((row) => row.group_code).filter(Boolean)).size}</strong></div>
@@ -128,7 +123,7 @@ function ArrearsWarnings({ ref, kpiMode, refreshToken, onOpenLine, onOpenGroup }
       </section>
     )}
     <div className="operations-filters">
-      <label className="operations-search"><Search size={17} /><input aria-label="搜索预警" placeholder="集团、集团产品编码、账户或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
+      <label className="operations-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索预警" placeholder="集团、集团产品编码、账户或客户经理" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label>
       <label>标注状态<select value={mark} onChange={(event) => setMark(event.target.value)}><option value="active">待关注（不含忽略）</option><option value="all">全部</option>{Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label>预警等级<select value={level} onChange={(event) => setLevel(event.target.value)}><option value="all">全部等级</option>{Object.entries(levels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <span>{loading ? '加载中' : `${rows.length} 条`}</span>

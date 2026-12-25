@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
-import { apiBase, jsonBody, requestJson } from './api.js';
-import AppHeader from './components/AppHeader.jsx';
+import { jsonBody, requestJson } from './api.js';
+import AppHeader, { menuOf } from './components/AppHeader.jsx';
+import DateInput from './components/DateInput.jsx';
+import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import { AuthStatusView, LoginView, SetupView } from './components/AuthViews.jsx';
 import { NoticeBar } from './components/Feedback.jsx';
+import ProgressCard from './components/ProgressCard.jsx';
+import Toast from './components/Toast.jsx';
 import ContractLedger from './ContractLedger.jsx';
 import ExtensionLedger from './ExtensionLedger.jsx';
 import FillPage from './FillPage.jsx';
@@ -22,7 +26,8 @@ import { useLedger, useLedgerOptions, useLedgerStats } from './ledger/useLedgerD
 import ManagerDashboard, { useManagerPerformance } from './ManagerDashboard.jsx';
 import Operations from './Operations.jsx';
 import Settings from './Settings.jsx';
-import { changeSummaryText } from './ledgerChanges.js';
+import { changeSummaryText, dataFreshness } from './ledgerChanges.js';
+import { saveFromServer } from './saveFile.js';
 import { alertSummaryText } from './securityLog.js';
 import { beijingMonth, beijingTime } from './utils.js';
 
@@ -56,6 +61,9 @@ function App() {
   const [kpiMode, setKpiMode] = useState(true);
   const [month, setMonth] = useState(() => beijingMonth());
   const [notice, setNotice] = useState(null);
+  const [toast, setToast] = useState(null);
+  // 刷新 on the ledger: 'asked' by the click, 'running' until both requests are answered.
+  const [refreshStep, setRefreshStep] = useState('');
   // What went wrong since the last login (failed logins, odd use of fill links); hidden once seen.
   const [securityAlert, setSecurityAlert] = useState(null);
   // Said on every page when copies to the other server have stopped arriving.
@@ -68,6 +76,16 @@ function App() {
   const { options, reload: reloadOptions } = useLedgerOptions({ enabled: signedIn, onUnauthorized: handleUnauthorized });
   const columns = useColumnSettings();
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const ledgerLoading = ledger.loading || statsResource.loading;
+  const ledgerFailed = Boolean(ledger.error || statsResource.error);
+  useEffect(() => {
+    // The requests start in this same round of effects, so the next render already knows of them.
+    if (refreshStep === 'asked') setRefreshStep('running');
+    if (refreshStep !== 'running' || ledgerLoading) return;
+    setRefreshStep('');
+    if (!ledgerFailed) setToast({ text: '已刷新' });
+  }, [refreshStep, ledgerLoading, ledgerFailed]);
 
   const [managerSelection, setManagerSelection] = useState(() => [...defaultManagers]);
   const [managerSort, setManagerSort] = useState('yearScaleNet');
@@ -252,13 +270,18 @@ function App() {
     }
   }
 
-  function exportLedger() {
-    window.location.href = `${apiBase}/ledger/export?${ledger.exportQuery}`;
+  async function saveExport(path) {
+    try {
+      await saveFromServer(path, '台账导出.xlsx');
+    } catch (error) {
+      setNotice({ tone: 'error', text: `导出失败：${error.message}` });
+    }
   }
+  const exportLedger = () => saveExport(`/ledger/export?${ledger.exportQuery}`);
 
   // The lines counted in the year / quarter totals; only the KPI scope applies, like those totals.
   function exportPeriodChanges(period) {
-    window.location.href = `${apiBase}/ledger/export-period?${ledgerPeriodExportQuery(period, kpiMode)}`;
+    saveExport(`/ledger/export-period?${ledgerPeriodExportQuery(period, kpiMode)}`);
   }
 
   const periodYear = statsResource.stats?.currentYear;
@@ -285,7 +308,7 @@ function App() {
     : activeView === 'groups'
       ? { kind: 'dialog', title: '导入全量集团清单', open: () => groupsActions.current?.openImport() }
     : activeView === 'extensions'
-      ? { kind: 'dialog', title: '从邮件录入专线延伸项目', label: '邮件录入', open: () => extensionActions.current?.openImport() }
+      ? { kind: 'dialog', title: '录入专线延伸项目：从邮件识别或手动填写', label: '录入项目', open: () => extensionActions.current?.openImport() }
     : activeView === 'contracts'
       ? { kind: 'dialog', title: '导入合同台账', label: '导入合同', open: () => contractActions.current?.openImport() }
     : activeView === 'operations' && operationsSection === 'strategic'
@@ -350,6 +373,7 @@ function App() {
       setSettingsRevision((value) => value + 1);
       return;
     }
+    if (activeView === 'ledger') setRefreshStep('asked');
     reloadLedgerPage();
     reloadOptions();
     if (activeView === 'managers') managerPerformance.reload();
@@ -369,7 +393,6 @@ function App() {
   }
 
   function renderView() {
-    const ledgerTabs = <SubTabs label="台账" items={ledgerSections} active={activeView} onChange={selectView} />;
     switch (activeView) {
       case 'operations':
         return (
@@ -401,11 +424,11 @@ function App() {
       case 'groups':
         return <Groups ref={groupsActions} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenLine={openDetail} focus={groupFocus} onForecast={forecastForGroup} />;
       case 'extensions':
-        return <ExtensionLedger ref={extensionActions} refreshToken={importsRevision} tabs={ledgerTabs} />;
+        return <ExtensionLedger ref={extensionActions} refreshToken={importsRevision} />;
       case 'contracts':
-        return <ContractLedger ref={contractActions} refreshToken={importsRevision} tabs={ledgerTabs} focus={contractFocus} onOpenLine={openDetail} onLinesChanged={() => { reloadLedgerPage(); setOperationsRevision((value) => value + 1); }} />;
+        return <ContractLedger ref={contractActions} refreshToken={importsRevision} focus={contractFocus} onOpenLine={openDetail} onLinesChanged={() => { reloadLedgerPage(); setOperationsRevision((value) => value + 1); }} />;
       case 'imports':
-        return <ImportRecords refreshToken={importsRevision} onOpenLine={openDetail} focus={importsFocus} tabs={ledgerTabs} />;
+        return <ImportRecords refreshToken={importsRevision} onOpenLine={openDetail} focus={importsFocus} />;
       case 'settings':
         return (
           <Settings
@@ -447,8 +470,6 @@ function App() {
             stats={statsResource.stats}
             statsError={statsResource.error}
             onRetryStats={statsResource.reload}
-            month={month}
-            onMonthChange={setMonth}
             filters={ledger.filters}
             options={options}
             onFilterChange={ledger.updateFilter}
@@ -460,14 +481,15 @@ function App() {
             columns={columns}
             onBatchEdit={() => setShowBatch(true)}
             onOpenRow={openDetail}
-            tabs={ledgerTabs}
           />
         );
     }
   }
 
+  const inLedgerMenu = (menuOf[activeView] || activeView) === 'ledger';
+
   return (
-    <div className="app">
+    <div className={`app${activeView === 'ledger' ? ' app-fill' : ''}`}>
       <AppHeader
         activeView={activeView}
         onSelectView={selectView}
@@ -476,7 +498,7 @@ function App() {
         importAction={importAction}
         exportAction={exportAction}
         onRefresh={refreshCurrentView}
-        refreshing={activeView === 'ledger' && ledger.loading}
+        refreshing={refreshStep !== ''}
         refreshTitle={refreshTitles[activeView]}
         onLogout={logout}
       />
@@ -490,7 +512,23 @@ function App() {
       />
       <NoticeBar notice={notice} onClose={() => setNotice(null)} />
 
-      {renderView()}
+      {inLedgerMenu ? (
+        <PageFrame
+          title="台账"
+          tabs={<SubTabs label="台账" items={ledgerSections} active={activeView} onChange={selectView} />}
+          side={activeView === 'ledger' && (
+            <>
+              {statsResource.stats && <span className="subtle">{dataFreshness(statsResource.stats.lastImportAt)}</span>}
+              <label className="month-field">
+                统计月份
+                <DateInput type="month" value={month} clearable={false} onChange={(event) => setMonth(event.target.value)} />
+              </label>
+            </>
+          )}
+        >
+          {renderView()}
+        </PageFrame>
+      ) : renderView()}
 
       <DetailDrawer
         record={selected}
@@ -498,6 +536,7 @@ function App() {
         onOpenGroup={openGroup}
         onSaved={(record) => {
           setSelected(record);
+          setToast({ text: '已保存' });
           setRevenueRevision((value) => value + 1);
           setOperationsRevision((value) => value + 1);
           setGroupsRevision((value) => value + 1);
@@ -517,6 +556,9 @@ function App() {
           }}
         />
       )}
+
+      <ProgressCard />
+      <Toast toast={toast} />
     </div>
   );
 }

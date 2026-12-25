@@ -3716,6 +3716,10 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
   assert.match(explain('u@h: Permission denied (publickey).'), /拒绝了登录/);
   assert.match(explain('Host key verification failed.\nConnection closed'), /指纹/);
   assert.match(explain('ssh: connect to host h port 22: Connection refused'), /拒绝连接/);
+  assert.match(explain('ssh: connect to host h port 22: Connection timed out\nConnection closed'), /连不上/);
+  for (const lost of ['Connection to 10.0.0.8 port 22 timed out\nConnection closed', 'Timeout, server h not responding.', 'client_loop: send disconnect: Broken pipe', 'Connection to 10.0.0.8 closed by remote host.']) assert.match(explain(lost), /连接中断/);
+  assert.deepEqual([/对方服务器写入失败/, /连接中断/].map((words, i) => words.test(explain('remote file "x": Failure', i === 1))), [true, true]);
+  assert.match(explain('Couldn\'t write to "verify.part": No space left on device', true), /这台服务器的磁盘已满/);
 
   // The other server, played by a folder that takes the same SFTP commands.
   const remote = join(tempDir, 'offsite-remote');
@@ -3725,7 +3729,7 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
   const transport = {
     scan: async () => ({ type: 'ssh-ed25519', key: Buffer.alloc(51, 7).toString('base64') }),
     keygen: async (path) => { writeFileSync(path, 'private'); writeFileSync(`${path}.pub`, 'ssh-ed25519 AAAA leased-line-backup\n'); },
-    sftp: async (_settings, { cwd }, commands) => {
+    sftp: async (_settings, { cwd }, commands, { signal } = {}) => {
       scripts.push(commands);
       if (fault.next) { const message = fault.next; fault.next = null; throw new OffsiteError(message); }
       let at = remote;
@@ -3737,12 +3741,20 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
           if (verb === 'mkdir') mkdirSync(join(remote, a));
           else if (verb === 'cd') at = join(remote, a);
           else if (verb === 'put') { copyFileSync(join(cwd, a), join(at, b)); if (fault.cut) writeFileSync(join(at, b), 'short'); }
-          else if (verb === 'get') copyFileSync(join(at, a), join(cwd, b));
+          else if (verb === 'reget') {
+            // A slow line: so much arrives, from where the last one stopped, and then it breaks.
+            const whole = readFileSync(join(at, a));
+            const have = existsSync(join(cwd, b)) ? statSync(join(cwd, b)).size : 0;
+            const size = fault.line ? Math.min(whole.length, have + fault.line.shift()) : whole.length;
+            writeFileSync(join(cwd, b), whole.subarray(0, size));
+            if (fault.hold) await new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(Object.assign(new OffsiteError('已取消'), { cancelled: true }))); fault.hold(); });
+            if (size < whole.length) throw Object.assign(new OffsiteError('中断'), { interrupted: true });
+          }
           else if (verb === 'rename') renameSync(join(at, a), join(at, b));
           else if (verb === 'rm') { if (a.includes('*')) readdirSync(at).filter((name) => name.endsWith('.part')).forEach((name) => rmSync(join(at, name))); else rmSync(join(at, a)); }
           else if (verb === 'ls') out += readdirSync(at).map((name) => `-rw-------    1 1001 1001 ${statSync(join(at, name)).size} Dec 24 02:00 ${name}\n`).join('');
           else throw new Error(`unknown ${verb}`);
-        } catch (error) { if (!quiet) throw new OffsiteError(error.message); }
+        } catch (error) { if (!quiet) throw error instanceof OffsiteError ? error : new OffsiteError(error.message); }
       }
       return out;
     }
@@ -3751,7 +3763,7 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
   const now = () => clock;
   const backups = createBackupService({ db, dbPath: process.env.LEDGER_DB_PATH, dir: join(tempDir, 'offsite-local'), now });
   const dir = join(tempDir, 'offsite-settings');
-  const offsite = createOffsiteService({ backups, dir, transport, now, log: { error: () => {} } });
+  const offsite = createOffsiteService({ backups, dir, transport, now, log: { error: () => {} }, limits: { stallMs: 1000, totalMs: 60000, pauseMs: 1, tries: 3 } });
   const kept = () => readdirSync(join(remote, 'backups/ledger')).sort();
 
   assert.deepEqual([offsite.status().configured, offsite.due(), offsite.alert()], [false, false, null]);
@@ -3814,6 +3826,58 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
   writeFileSync(join(remote, 'backups/ledger', newest), 'LLOFFS01 damaged beyond use, but long enough to have a tag at its end');
   await assert.rejects(offsite.start('verify', offsite.verify), /文件已损坏/);
   assert.match(offsite.alert(), /取回检查没有通过/);
+  assert.deepEqual([offsite.checkDue(), readdirSync(dir).includes('verify.part')], [false, false], 'not again the same night, and nothing kept of a damaged one');
+  clock = new Date('2026-12-31T20:31:00Z');
+  assert.equal(offsite.checkDue(), true, 'three days later');
+
+  // A slow line that keeps breaking: every piece goes on from the last, however many it takes.
+  await offsite.start('upload', offsite.upload);
+  const { size } = offsite.status().state;
+  const piece = Math.ceil(size / 6);
+  fault.line = [piece, 0, 0, piece, piece, 0, piece, piece, size];
+  await offsite.start('verify', offsite.verify);
+  assert.deepEqual([fault.line.length, offsite.status().state.verifiedName, offsite.status().state.verifyError, offsite.alert()], [0, offsite.status().state.name, null, null]);
+
+  // One that gives nothing more is said so, with what has arrived; the next check goes on from it.
+  fault.line = [piece * 2, 0, 0, 0];
+  await assert.rejects(offsite.start('verify', offsite.verify), /取回时中断，重试后仍没有新数据：已取回 \d+\.\d \/ \d+\.\d MB，下次接着取/);
+  assert.equal(statSync(join(dir, 'verify.part')).size, piece * 2);
+  assert.equal(offsite.checkDue(), false);
+  clock = new Date('2027-01-01T18:30:00Z');
+  assert.equal(offsite.checkDue(), true, 'the next night, since part of it is here');
+  writeFileSync(join(dir, 'ledger-20261220T020000Z-daily-abcdef.db.gz.enc'), 'left by an older version');
+  fault.line = [size];
+  const begun = offsite.status().state.fetching.name;
+  await offsite.start('upload', offsite.nightly);
+  assert.deepEqual([fault.line.length, offsite.status().state.verifiedName, offsite.status().state.name === begun], [0, begun, false]);
+  assert.deepEqual(readdirSync(dir).sort(), ['config.json', 'id_ed25519', 'id_ed25519.pub', 'known_hosts', 'state.json'], 'older leftovers are cleared too');
+  fault.line = [0, 0, 0];
+  await assert.rejects(offsite.start('verify', offsite.verify), /一直取不到数据/);
+
+  // A check can be stopped, which is no failure; a backup does not wait for it, and it goes on after.
+  const before = offsite.status().state.verifyFailedAt;
+  fault.line = [piece];
+  let held = new Promise((resolve) => { fault.hold = resolve; });
+  let check = offsite.start('verify', offsite.verify);
+  await held;
+  assert.deepEqual([offsite.status().running, offsite.status().progress], ['verify', { received: piece, size: offsite.status().state.size }]);
+  offsite.cancelCheck();
+  await assert.rejects(check, /已取消/);
+  assert.deepEqual([offsite.status().running, offsite.status().state.verifyFailedAt, statSync(join(dir, 'verify.part')).size], [null, before, piece]);
+  assert.throws(() => offsite.cancelCheck(), /没有正在进行/);
+  fault.line = [0, size];
+  held = new Promise((resolve) => { fault.hold = resolve; });
+  check = offsite.start('verify', offsite.verify);
+  await held;
+  fault.hold = null;
+  const older = offsite.status().state.name;
+  const backup = offsite.start('upload', offsite.backupNow);
+  await assert.rejects(check, /已取消/);
+  await backup;
+  assert.notEqual(offsite.status().state.name, older);
+  assert.deepEqual([offsite.status().state.verifiedName, offsite.status().state.verifyError, offsite.status().running], [older, null, null]);
+  fault.line = null;
+
   const slow = offsite.start('upload', () => new Promise((resolve) => { setTimeout(resolve, 20); }));
   assert.throws(() => offsite.start('verify', offsite.verify), /正在进行/);
   await slow;
@@ -3833,6 +3897,57 @@ test('异地备份: sealed, sent under a temporary name, checked, thinned out, b
   assert.equal((await request('/api/settings/offsite/enabled', { method: 'POST', body: { enabled: true, code: '000000' } })).status, 403);
   assert.equal((await request('/api/settings/offsite/recovery-key', { method: 'POST', body: { code: '000000' } })).status, 403);
   assert.equal((await request('/api/settings/offsite/run', { method: 'POST', body: {} })).status, 400);
+  assert.equal((await request('/api/settings/offsite/verify/cancel', { method: 'POST', body: {} })).status, 400, 'nothing to stop');
+});
+
+test('an import runs beside the service: how far it is can be asked, changes wait for it, failures are told', async () => {
+  const { createImportJobs } = await import('../server/lib/import-job.js');
+  const { EventEmitter } = await import('node:events');
+  const workers = [];
+  const jobs = createImportJobs({ start: (data) => { const worker = new EventEmitter(); workers.push({ worker, data }); return worker; } });
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+  let changed = 0;
+  const change = (method, url = '/api/kpi/forecasts') => jobs.gate({ method, originalUrl: url }, null, () => { changed += 1; });
+
+  change('POST');
+  assert.equal(changed, 1, 'nothing under way: straight through');
+  const first = jobs.run({ id: 'import-one', filePath: 'a', fileName: 'a.xlsx', before: async () => { assert.deepEqual(jobs.progress('import-one'), { stage: 'backup' }); } });
+  const second = jobs.run({ id: 'import-two', filePath: 'b', fileName: 'b.xlsx' });
+  await settle();
+  assert.deepEqual([workers.length, workers[0].data, jobs.progress('import-one')], [1, { filePath: 'a', fileName: 'a.xlsx' }, { stage: 'reading' }]);
+  workers[0].worker.emit('message', { progress: { stage: 'writing', done: 500, total: 2000 } });
+  assert.deepEqual([jobs.progress('import-one'), jobs.progress('unknown-id')], [{ stage: 'writing', done: 500, total: 2000 }, null]);
+  change('GET');
+  assert.equal(changed, 2, 'reading goes on');
+  change('PATCH');
+  change('POST', '/api/import');
+  assert.equal(changed, 3, 'a change waits; another import has its own turn');
+  workers[0].worker.emit('message', { result: { successRows: 3 } });
+  assert.deepEqual(await first, { successRows: 3 });
+  await settle();
+  assert.deepEqual([workers.length, changed], [2, 3], 'one at a time');
+  workers[1].worker.emit('message', { error: 'Excel 缺少必要字段：集团编码' });
+  await assert.rejects(second, /缺少必要字段/);
+  await settle();
+  assert.equal(changed, 4, 'the change that waited is made');
+  const third = jobs.run({ id: 'bad id!', filePath: 'c', fileName: 'c.xlsx' });
+  await settle();
+  workers[2].worker.emit('exit', 1);
+  await assert.rejects(third, /意外中断/);
+
+  // For real, over HTTP, on a thread of its own.
+  const { excelHeaders } = await import('../server/lib/field-map.js');
+  const book = XLSX.utils.book_new();
+  const row = { ...Object.fromEntries(excelHeaders.map((name) => [name, ''])), 集团产品编码: 'WORKER-1', 集团名称: '后台导入' };
+  XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([row]), 'S');
+  const form = new FormData();
+  form.append('file', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), '后台.xlsx');
+  const answer = await request('/api/import', { method: 'POST', body: form, headers: { 'X-Progress-Id': 'progress-test-1' } });
+  assert.equal(answer.status, 200);
+  assert.deepEqual([(await answer.json()).successRows, db.prepare("SELECT group_name FROM leased_line WHERE group_product_code = 'WORKER-1'").get().group_name], [1, '后台导入']);
+  assert.deepEqual(await (await request('/api/import/progress/progress-test-1')).json(), { stage: 'finishing' });
+  assert.equal(await (await request('/api/import/progress/nobody-knows')).json(), null);
+  assert.equal((await request('/api/import/progress/progress-test-1', {}, false)).status, 401);
 });
 
 test('logout invalidates the session cookie', async () => {
