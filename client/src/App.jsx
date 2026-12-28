@@ -13,11 +13,11 @@ import Toast from './components/Toast.jsx';
 import ContractLedger from './ContractLedger.jsx';
 import ExtensionLedger from './ExtensionLedger.jsx';
 import FillPage from './FillPage.jsx';
+import GroupPanel from './GroupPanel.jsx';
 import GroupRevenue from './GroupRevenue.jsx';
 import Groups from './Groups.jsx';
 import ImportRecords from './ImportRecords.jsx';
 import BatchModal from './ledger/BatchModal.jsx';
-import { defaultManagers } from './ledger/config.js';
 import DetailDrawer from './ledger/DetailDrawer.jsx';
 import LedgerView from './ledger/LedgerView.jsx';
 import { ledgerPeriodExportQuery } from './ledger/query.js';
@@ -25,6 +25,7 @@ import { useColumnSettings } from './ledger/useColumnSettings.js';
 import { useLedger, useLedgerOptions, useLedgerStats } from './ledger/useLedgerData.js';
 import ManagerDashboard, { useManagerPerformance } from './ManagerDashboard.jsx';
 import Operations from './Operations.jsx';
+import { builtInPreferences, PreferencesContext, readPreferences } from './preferences.js';
 import Settings from './Settings.jsx';
 import { changeSummaryText, dataFreshness } from './ledgerChanges.js';
 import { saveFromServer } from './saveFile.js';
@@ -68,6 +69,8 @@ function App() {
   const [securityAlert, setSecurityAlert] = useState(null);
   // Said on every page when copies to the other server have stopped arriving.
   const [offsiteAlert, setOffsiteAlert] = useState('');
+  // 显示设置, read once after signing in; the pages wait for it, as it decides what they show.
+  const [preferences, setPreferences] = useState(null);
   // An expired session sends the user back to the login form instead of showing stale data.
   const handleUnauthorized = useCallback(() => setAuth((current) => ({ ...current, loading: false, configured: true, user: null, error: '' })), []);
 
@@ -87,7 +90,7 @@ function App() {
     if (!ledgerFailed) setToast({ text: '已刷新' });
   }, [refreshStep, ledgerLoading, ledgerFailed]);
 
-  const [managerSelection, setManagerSelection] = useState(() => [...defaultManagers]);
+  const [managerSelection, setManagerSelection] = useState([]);
   const [managerSort, setManagerSort] = useState('yearScaleNet');
   const managerPerformance = useManagerPerformance({
     enabled: signedIn && activeView === 'managers',
@@ -107,14 +110,16 @@ function App() {
   const contractActions = useRef(null);
   // Which contracts a 导入概览 link points at; a new object each time.
   const [contractFocus, setContractFocus] = useState(null);
-  // Which group's profile the 集团 page shows; null is the list. A new object each time, so the page follows it.
-  const [groupFocus, setGroupFocus] = useState({ groupCode: null });
   const [groupsRevision, setGroupsRevision] = useState(0);
+  // The group shown in the side panel. A line opened from the panel lies on top of it, and the
+  // other way round; `topPanel` says which was opened last.
+  const [groupPanel, setGroupPanel] = useState(null);
+  const [topPanel, setTopPanel] = useState('line');
   // A group handed from the prospect list to the KPI forecast form; a new object each time.
   const [kpiPrefill, setKpiPrefill] = useState(null);
-  const [operationsSection, setOperationsSection] = useState('warnings');
-  // Where the 导入概览's links point: a strategic group or an import batch, opened once each.
-  const [strategicFocus, setStrategicFocus] = useState(null);
+  // Null is the first section the menu shows.
+  const [operationsSection, setOperationsSection] = useState(null);
+  // The import batch a 导入概览 link points at, opened once.
   const [importsFocus, setImportsFocus] = useState(null);
   const [revenueRevision, setRevenueRevision] = useState(0);
   const [operationsRevision, setOperationsRevision] = useState(0);
@@ -141,6 +146,7 @@ function App() {
       await requestJson('/auth/logout', jsonBody('POST', {}));
       setNotice(null);
       setSelected(null);
+      setGroupPanel(null);
       // Read again: a passkey added while signed in makes the login page offer it first.
       await loadAuthStatus();
     } catch (error) {
@@ -176,6 +182,23 @@ function App() {
     return () => { cancelled = true; };
   }, [signedIn]);
 
+  useEffect(() => {
+    if (!signedIn) {
+      setPreferences(null);
+      return undefined;
+    }
+    let cancelled = false;
+    requestJson('/settings/preferences')
+      .then((data) => { if (!cancelled) setPreferences(readPreferences(data)); })
+      .catch((error) => {
+        if (cancelled) return;
+        if (error.status === 401) return handleUnauthorized();
+        setPreferences(builtInPreferences);
+        setNotice({ tone: 'error', text: `显示设置读取失败，暂时使用系统初始的子菜单和客户经理名单：${error.message}` });
+      });
+    return () => { cancelled = true; };
+  }, [signedIn, handleUnauthorized]);
+
   function openBackupSettings() {
     try { localStorage.setItem(settingsCategoryKey, 'backup'); } catch { /* The settings page then opens on its first category. */ }
     setOffsiteAlert('');
@@ -194,27 +217,29 @@ function App() {
   }
 
   function selectView(view) {
-    // Every visit to the manager page starts from the default 18 managers.
-    if (view === 'managers' && activeView !== 'managers') setManagerSelection([...defaultManagers]);
-    // A menu click is a fresh visit: no group or import left open by a 导入概览 link.
-    setStrategicFocus(null);
+    // Every visit to the manager page starts from the default managers.
+    if (view === 'managers' && activeView !== 'managers') setManagerSelection([...preferences.defaultManagers]);
+    // A section hidden since, or opened by a link only, gives way to the first one on the menu.
+    if (view === 'operations' && !preferences.sections.some((item) => item.key === operationsSection && item.visible)) setOperationsSection(null);
+    // A menu click is a fresh visit: nothing left open by a 导入概览 link.
     setImportsFocus(null);
     setContractFocus(null);
-    if (view === 'groups') setGroupFocus({ groupCode: null });
+    setGroupPanel(null);
     setActiveView(view);
   }
 
-  // From any page: one group's profile. The line drawer closes so the profile is not left behind it.
-  function openGroup(groupCode) {
+  // From any page: one group in the side panel, over the page it was opened from. The revenue
+  // page names its month and has the revenue come first.
+  function openGroup(groupCode, { month, revenueFirst = false } = {}) {
     if (!groupCode) return;
-    setSelected(null);
-    setGroupFocus({ groupCode });
-    setActiveView('groups');
-    window.scrollTo(0, 0);
+    setGroupPanel({ groupCode, month, revenueFirst });
+    setTopPanel('group');
   }
 
+  const shownSection = operationsSection || preferences?.sections.find((item) => item.visible).key;
+
   function changeOperationsSection(section) {
-    setStrategicFocus(null);
+    setGroupPanel(null);
     setOperationsSection(section);
   }
 
@@ -265,6 +290,7 @@ function App() {
   async function openDetail(id) {
     try {
       setSelected(await requestJson(`/ledger/${id}`));
+      setTopPanel('line');
     } catch (error) {
       setNotice({ tone: 'error', text: `专线详情读取失败：${error.message}` });
     }
@@ -311,7 +337,7 @@ function App() {
       ? { kind: 'dialog', title: '录入专线延伸项目：从邮件识别或手动填写', label: '录入项目', open: () => extensionActions.current?.openImport() }
     : activeView === 'contracts'
       ? { kind: 'dialog', title: '导入合同台账', label: '导入合同', open: () => contractActions.current?.openImport() }
-    : activeView === 'operations' && operationsSection === 'strategic'
+    : activeView === 'operations' && shownSection === 'strategic'
       ? { kind: 'dialog', title: '导入战客清单', open: () => operationsActions.current?.openImport?.() }
       : { kind: 'file', title: '导入专线台账 Excel', busy: uploading, onFile: uploadLedgerExcel };
 
@@ -324,18 +350,16 @@ function App() {
   };
   const ledgerExport = { title: '导出台账', run: exportLedger, menu: ledgerExportMenu };
   // 导入概览 has no list of its own, so 导出 there offers the ledger, as on the 台账 page.
-  const exportAction = activeView === 'operations' && operationsSection === 'overview'
+  const exportAction = activeView === 'operations' && shownSection === 'overview'
     ? ledgerExport
     : exportActions[activeView] || ledgerExport;
 
   // Links from the 导入概览 (and the import notice) to the page where each item is handled.
-  function navigate({ view, section, groupCode, batchId, contracts }) {
-    if (view === 'operations') {
-      setOperationsSection(section);
-      setStrategicFocus(groupCode ? { groupCode } : null);
-    }
+  function navigate({ view, section, batchId, contracts }) {
+    if (view === 'operations') setOperationsSection(section);
     setImportsFocus(view === 'imports' && batchId ? { batchId } : null);
     setContractFocus(view === 'contracts' ? { view: contracts || '' } : null);
+    setGroupPanel(null);
     setActiveView(view);
     window.scrollTo(0, 0);
   }
@@ -343,7 +367,6 @@ function App() {
   // From the prospect list: open the KPI forecast form with the group filled in.
   function forecastForGroup(groupCode) {
     setKpiPrefill({ groupCode });
-    setStrategicFocus(null);
     setOperationsSection('kpi');
     setActiveView('operations');
   }
@@ -392,6 +415,8 @@ function App() {
     return <LoginView passkeys={auth.passkeys} onLogin={(user) => setAuth((current) => ({ ...current, loading: false, configured: true, user, error: '' }))} />;
   }
 
+  if (!preferences) return <AuthStatusView />;
+
   function renderView() {
     switch (activeView) {
       case 'operations':
@@ -401,9 +426,8 @@ function App() {
             kpiMode={kpiMode}
             refreshToken={operationsRevision}
             onOpenLine={openDetail}
-            section={operationsSection}
+            section={shownSection}
             onSectionChange={changeOperationsSection}
-            strategicFocus={strategicFocus}
             onNavigate={navigate}
             onOpenGroup={openGroup}
             kpiPrefill={kpiPrefill}
@@ -415,14 +439,12 @@ function App() {
             ref={revenueActions}
             onExportReady={setRevenueExportReady}
             kpiMode={kpiMode}
-            defaultManagers={defaultManagers}
             refreshToken={revenueRevision}
-            onOpenLine={(row) => openDetail(row.id)}
             onOpenGroup={openGroup}
           />
         );
       case 'groups':
-        return <Groups ref={groupsActions} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenLine={openDetail} focus={groupFocus} onForecast={forecastForGroup} />;
+        return <Groups ref={groupsActions} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenGroup={openGroup} onForecast={forecastForGroup} />;
       case 'extensions':
         return <ExtensionLedger ref={extensionActions} refreshToken={importsRevision} />;
       case 'contracts':
@@ -434,6 +456,8 @@ function App() {
           <Settings
             refreshToken={settingsRevision}
             username={auth.user?.username}
+            preferences={preferences}
+            onPreferencesSaved={(data) => setPreferences(readPreferences(data))}
             onDataRestored={() => {
               // Every page shows data the rollback may have changed.
               reloadLedgerPage();
@@ -489,6 +513,7 @@ function App() {
   const inLedgerMenu = (menuOf[activeView] || activeView) === 'ledger';
 
   return (
+    <PreferencesContext.Provider value={preferences}>
     <div className={`app${activeView === 'ledger' ? ' app-fill' : ''}`}>
       <AppHeader
         activeView={activeView}
@@ -530,8 +555,21 @@ function App() {
         </PageFrame>
       ) : renderView()}
 
+      <GroupPanel
+        target={groupPanel}
+        onTop={topPanel === 'group'}
+        covered={topPanel === 'line' && Boolean(selected)}
+        kpiMode={kpiMode}
+        refreshToken={`${groupsRevision}:${revenueRevision}`}
+        onClose={() => setGroupPanel(null)}
+        onOpenLine={openDetail}
+        onRevenueChanged={() => setRevenueRevision((value) => value + 1)}
+      />
+
       <DetailDrawer
         record={selected}
+        onTop={topPanel === 'line'}
+        covered={topPanel === 'group' && Boolean(groupPanel)}
         onClose={() => setSelected(null)}
         onOpenGroup={openGroup}
         onSaved={(record) => {
@@ -560,6 +598,7 @@ function App() {
       <ProgressCard />
       <Toast toast={toast} />
     </div>
+    </PreferencesContext.Provider>
   );
 }
 

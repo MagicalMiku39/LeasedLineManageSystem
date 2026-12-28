@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { Bell, BellOff, Mail, MailPlus, Search } from 'lucide-react';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
 import { isAbort, jsonBody, requestJson } from './api.js';
@@ -12,6 +12,7 @@ import StrategicCustomers from './StrategicCustomers.jsx';
 import Workbench from './Workbench.jsx';
 import ZeroBilling from './ZeroBilling.jsx';
 import { WarningDigestDialog, WarningMailDialog, WarningMailSettings } from './WarningMail.jsx';
+import { PreferencesContext } from './preferences.js';
 import { beijingDate, money } from './utils.js';
 import { saveWorkbook } from './saveFile.js';
 import './operations.css';
@@ -21,27 +22,21 @@ const levels = { green: '绿色 · 0–89 天', yellow: '黄色 · 90–149 天'
 // The distribution bar runs from the most urgent level to the least.
 const levelOrder = ['cancel', 'red', 'yellow', 'green'];
 const levelShort = { cancel: '待销户', red: '红色', yellow: '黄色', green: '绿色' };
-const sections = [
-  { key: 'warnings', label: '欠费销户预警' },
-  { key: 'arrears', label: '在用欠费催缴' },
-  { key: 'zero', label: '零出账核查' },
-  { key: 'kpi', label: 'KPI达成' },
-  { key: 'strategic', label: '战客专线渗透' },
-  { key: 'share', label: '填报链接' },
-  { key: 'overview', label: '导入概览' }
-];
 
 // The operations centre: a sub-menu over its sections. The shared top-bar refresh, export and
-// (where a section has its own list to import) import act on the section that is open.
-export default function Operations({ ref, kpiMode, refreshToken, onOpenLine, section = 'warnings', onSectionChange, strategicFocus, onNavigate, onOpenGroup, kpiPrefill }) {
+// (where a section has its own list to import) import act on the section that is open. Which
+// sections the menu shows, and in what order, comes from 设置; a hidden one still opens from a
+// link elsewhere and is on the menu for as long as it is open.
+export default function Operations({ ref, kpiMode, refreshToken, onOpenLine, section, onSectionChange, onNavigate, onOpenGroup, kpiPrefill }) {
+  const sections = useContext(PreferencesContext).sections.filter((item) => item.visible || item.key === section);
   const tabs = <SubTabs label="运营中心" items={sections} active={section} onChange={(key) => onSectionChange?.(key)} />;
   return <PageFrame title="运营中心" tabs={tabs}><main key={section} className="operations-page" aria-label={sections.find((item) => item.key === section)?.label}>
     {section === 'kpi' && <KpiAchievement ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenGroup={onOpenGroup} prefill={kpiPrefill} />}
-    {section === 'strategic' && <StrategicCustomers ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} focus={strategicFocus} onOpenGroup={onOpenGroup} />}
+    {section === 'strategic' && <StrategicCustomers ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenGroup={onOpenGroup} />}
     {section === 'arrears' && <ArrearsCollection ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} />}
     {section === 'zero' && <ZeroBilling ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} />}
     {section === 'share' && <ShareLinks ref={ref} refreshToken={refreshToken} />}
-    {section === 'overview' && <Workbench ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onNavigate={onNavigate} />}
+    {section === 'overview' && <Workbench ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onNavigate={onNavigate} onOpenGroup={onOpenGroup} />}
     {section === 'warnings' && <ArrearsWarnings ref={ref} kpiMode={kpiMode} refreshToken={refreshToken} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} />}
   </main></PageFrame>;
 }

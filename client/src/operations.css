@@ -230,7 +230,6 @@ td > .kpi-inline-select:first-child { margin-top: 0; }
 .group-badges { display: inline-block; margin-left: 8px; vertical-align: top; }
 .group-badges:empty { display: none; }
 .group-badges .group-badge:first-child { margin-left: 0; }
-.group-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; }
 .group-note { color: #a04e12; }
 .group-sub { display: block; margin-top: 1px; color: var(--muted); font-size: 12px; }
 .group-hints { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 12px 0 0 !important; }

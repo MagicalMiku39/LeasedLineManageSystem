@@ -5,7 +5,8 @@ import { InlineError } from '../components/Feedback.jsx';
 import MultiSelectFilter from '../components/MultiSelectFilter.jsx';
 import { useDismiss } from '../components/useDismiss.js';
 import { emptyMark, money } from '../utils.js';
-import { advancedFilterKeys, ledgerPageSize, statCards } from './config.js';
+import { readStoredJson, writeStoredJson } from './columnSettings.js';
+import { advancedFilterKeys, ledgerPageSize, statCards, strategicMarkStorageKey } from './config.js';
 import LedgerTable from './LedgerTable.jsx';
 import { countActiveFilters } from './query.js';
 
@@ -184,6 +185,13 @@ export default function LedgerView({
 }) {
   const advancedFilterCount = countActiveFilters(filters, advancedFilterKeys);
   const filtered = hasAnyFilter(filters);
+  // Off unless this browser turned it on.
+  const [markStrategic, setMarkStrategic] = useState(() => readStoredJson(window.localStorage, strategicMarkStorageKey) === true);
+  const changeMark = (on) => {
+    setMarkStrategic(on);
+    writeStoredJson(window.localStorage, strategicMarkStorageKey, on);
+  };
+  const marking = markStrategic && ledger.strategicListed;
 
   return (
     <main className="page ledger-page">
@@ -215,6 +223,16 @@ export default function LedgerView({
         <button type="button" onClick={onClearFilters} disabled={!filtered}>清空筛选</button>
         <div className="table-actions">
           <span className="table-count">{ledger.selectedIds.length > 0 ? `已选 ${ledger.selectedIds.length} 条` : `共 ${ledger.total} 条`}</span>
+          <label
+            className={`kpi-mode-toggle strategic-toggle${marking ? ' active' : ''}`}
+            title={ledger.strategicListed ? undefined : '还没有战客集团，请先导入战客清单或全量集团清单'}
+          >
+            <span>突出战客</span>
+            <input type="checkbox" role="switch" checked={marking} disabled={!ledger.strategicListed} onChange={(event) => changeMark(event.target.checked)} />
+            <span className="kpi-toggle-track" aria-hidden="true">
+              <span className="kpi-toggle-thumb" />
+            </span>
+          </label>
           <button type="button" disabled={ledger.selectedIds.length === 0} onClick={onBatchEdit} title={ledger.selectedIds.length === 0 ? '先勾选需要编辑的记录' : undefined}>
             <CheckSquare size={16} /> 批量编辑
           </button>
@@ -237,6 +255,7 @@ export default function LedgerView({
             onToggleRow={ledger.toggleRow}
             onToggleAll={ledger.toggleAllRows}
             onOpenRow={onOpenRow}
+            markStrategic={marking}
             loading={ledger.loading && !ledger.loaded}
             emptyText={filtered ? '没有符合当前筛选条件的专线' : '暂无数据，请先导入 Excel'}
           />

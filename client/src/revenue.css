@@ -67,10 +67,6 @@
 .rev-notes li + li { margin-top: 3px; }
 .rev-actions { gap: 8px; flex-wrap: wrap; }
 .rev-actions > span { font-size: 12px; color: #62626c; }
-.rev-group-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 4px 0 18px; }
-.rev-group-heading h2 { font-size: 20px; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; }
-.rev-group-heading p { color: var(--muted); font-size: 13px; margin-top: 4px; }
-.rev-eyebrow { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
 .rev-label { font-size: 12px; padding: 3px 8px; background: #eeeef1; color: #55555b; white-space: nowrap; border-radius: 5px; }
 .rev-warning { background: #fbf0de; color: #80581d; }
 .rev-warning-text { color: #946526; }
@@ -112,8 +108,6 @@
   .rev-import-file { flex-wrap: wrap; }
   .rev-import-file > svg { display: none; }
   .rev-import-file .rev-upload { margin-left: auto; }
-  .rev-group-heading { flex-direction: column; }
-  .rev-group-heading h2 { font-size: 18px; }
   .rev-reconcile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rev-reconcile-grid strong { font-size: 17px; }
   .rev-group-filters > .rev-search { flex-basis: 100%; max-width: none; }

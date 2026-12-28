@@ -1,9 +1,7 @@
-import { defaultManagers } from './ledger/config.js';
-
-// Per-manager rows for the chosen scope. The 18 managers always show, with 0 when they have no
-// lines this year; "all" lists every manager with an addition, a cancellation or a forecast.
+// Per-manager rows. The managers of `chosen` always show, with 0 when they have no lines this
+// year; without it the rows are every manager with an addition, a cancellation or a forecast.
 // Only the part of a forecast not yet landed counts: the rest is already in the actual numbers.
-export function kpiManagerRows(managers, forecasts, scope) {
+export function kpiManagerRows(managers, forecasts, chosen = null) {
   const actual = new Map(managers.map((row) => [row.manager_name, row]));
   const forecast = new Map();
   for (const row of forecasts) {
@@ -12,9 +10,7 @@ export function kpiManagerRows(managers, forecasts, scope) {
     current[row.kind === 'cancelled' ? 'cancelled' : 'added'] += row.remaining;
     forecast.set(row.manager_name, current);
   }
-  const names = scope === 'defaults'
-    ? defaultManagers
-    : [...new Set([...actual.keys(), ...forecast.keys()])];
+  const names = chosen || [...new Set([...actual.keys(), ...forecast.keys()])];
   return names.map((name) => {
     const row = actual.get(name);
     const added = row?.added || 0;

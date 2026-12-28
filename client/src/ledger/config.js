@@ -1,5 +1,6 @@
 export const visibleColumnsStorageKey = 'ledgerVisibleColumns:v2';
 export const columnOrderStorageKey = 'ledgerColumnOrder:v1';
+export const strategicMarkStorageKey = 'ledgerStrategicMark:v1';
 export const ledgerPageSize = 20;
 
 export const defaultManagers = ['张凯', '冯琼', '陈藻麟', '黄训琛', '徐文君', '王瑞迎', '罗艳君', '刘菲', '周明', '张龙', '张雅琦', '喻科', '石佩灵', '张瑾', '尹雪康', '宾琼', '王倩', '曾繁词'];

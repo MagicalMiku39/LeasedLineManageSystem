@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, DatabaseBackup, Download, FilePlus2, Fingerprint, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, Trash2, UserRound } from 'lucide-react';
+import { Copy, DatabaseBackup, Download, FilePlus2, Fingerprint, History, KeyRound, ScrollText, ShieldCheck, ShieldOff, SlidersHorizontal, Trash2, UserRound } from 'lucide-react';
 import { downloadFile, isAbort, jsonBody, requestJson } from './api.js';
 import { InlineError } from './components/Feedback.jsx';
 import PageFrame from './components/PageHead.jsx';
+import { ManagersSetting, SectionsSetting } from './DisplaySettings.jsx';
 import OffsiteBackup from './OffsiteBackup.jsx';
 import { describeSource, isAlertEvent, securityEventLabels, securityLogCategories } from './securityLog.js';
 import { beijingTime } from './utils.js';
@@ -15,6 +16,7 @@ const categoryStorageKey = 'ledger-settings-category';
 
 // The settings page's left-hand menu; each entry shows only its own sections.
 const settingsCategories = [
+  { key: 'display', label: '显示设置', icon: SlidersHorizontal, description: '运营中心的子菜单，以及各页面默认统计哪些客户经理。保存后对所有设备生效。' },
   { key: 'account', label: '账号与登录', icon: UserRound, description: '通行密钥：用指纹、面容或锁屏密码一步登录，登录页优先使用。修改密码：需要当前密码和 Google Authenticator 验证码，修改后其他设备上的登录会退出。' },
   { key: 'access', label: '访问控制', icon: KeyRound, description: '设备证书：让 IP 不固定的手机安全访问系统，不用逐个开放 IP 白名单。填报端口：让客户经理在外网打开填报链接（用域名对外部署时不需要）。' },
   { key: 'backup', label: '备份与恢复', icon: DatabaseBackup, description: '导入前和每周自动备份整个数据库，还可以每天加密后传到另一台服务器；导错文件时回退台账类数据、战客清单或全量集团清单，回退也可以撤销。' },
@@ -778,7 +780,7 @@ function IssuedDialog({ issued, onClose }) {
   );
 }
 
-export default function Settings({ refreshToken, username, onDataRestored = () => {} }) {
+export default function Settings({ refreshToken, username, preferences, onPreferencesSaved, onDataRestored = () => {} }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -920,6 +922,16 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
           </div>
 
           <InlineError message={error} onRetry={reload} />
+          {category === 'display' && (
+            <>
+              <Section title="运营中心子菜单" description={<p>拖动调整先后。隐藏只影响菜单，数据照常统计。</p>}>
+                <SectionsSetting sections={preferences.sections} updated={preferences.updated.operationsSections} onSaved={onPreferencesSaved} />
+              </Section>
+              <Section title="默认客户经理" description={<p>各页面“指定客户经理”对应的名单，人数按勾选的来。只决定默认显示谁，不改变专线归属和统计口径。</p>}>
+                <ManagersSetting names={preferences.defaultManagers} updated={preferences.updated.defaultManagers} onSaved={onPreferencesSaved} />
+              </Section>
+            </>
+          )}
           {category === 'account' && (
             <Section
               title="通行密钥"
@@ -948,7 +960,7 @@ export default function Settings({ refreshToken, username, onDataRestored = () =
             </Section>
           )}
           {readOnly && category === 'access' && <InlineError message="当前通过设备证书端口访问，只能查看。管理证书请从公司网络打开系统。" />}
-          {loading && !data && <p className="subtle" role="status">正在读取设置…</p>}
+          {loading && !data && category !== 'display' && <p className="subtle" role="status">正在读取设置…</p>}
 
           {data && draft && category === 'access' && (
             <>

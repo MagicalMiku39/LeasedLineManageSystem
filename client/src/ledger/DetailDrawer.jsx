@@ -1,9 +1,10 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from '../api.js';
 import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
 import { useLeaving } from '../components/motion.js';
+import { useReturnFocus } from '../components/useReturnFocus.js';
 import { isDateType } from '../dates.js';
 import { changeFieldLabels, changeTypeLabel } from '../ledgerChanges.js';
 import { beijingTime, displayMoney, displayValue, inputValue } from '../utils.js';
@@ -181,25 +182,12 @@ function ImportHistory({ lineId }) {
 // Slides in with a line and out again once it is closed; the line stays readable on the way out.
 export default function DetailDrawer({ record, ...actions }) {
   const { shown, leaving } = useLeaving(record);
-  const opener = useRef(null);
-  const open = Boolean(record);
-
-  // Back to the row the drawer was opened from, unless the focus has moved on by then. Read
-  // before the drawer takes the focus for its close button.
-  useLayoutEffect(() => {
-    if (!open) return undefined;
-    opener.current = document.activeElement;
-    return () => {
-      if (opener.current?.isConnected && (document.activeElement === document.body || document.activeElement?.closest('.drawer'))) {
-        opener.current.focus({ preventScroll: true });
-      }
-    };
-  }, [open]);
+  useReturnFocus(Boolean(record));
 
   return shown ? <LineDrawer record={shown} leaving={leaving} {...actions} /> : null;
 }
 
-function LineDrawer({ record, leaving, onClose, onSaved, onOpenGroup }) {
+function LineDrawer({ record, leaving, covered, onTop, onClose, onSaved, onOpenGroup }) {
   const [form, setForm] = useState(record);
   const [logs, setLogs] = useState([]);
   const [logsState, setLogsState] = useState({ loading: false, error: '', revision: 0 });
@@ -231,13 +219,13 @@ function LineDrawer({ record, leaving, onClose, onSaved, onOpenGroup }) {
   }, [record.id, logsState.revision]);
 
   useEffect(() => {
-    if (leaving) return undefined;
+    if (leaving || covered) return undefined;
     function onKeyDown(event) {
       if (event.key === 'Escape' && !saving) onClose();
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [leaving, saving, onClose]);
+  }, [leaving, covered, saving, onClose]);
 
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
 
@@ -277,7 +265,7 @@ function LineDrawer({ record, leaving, onClose, onSaved, onOpenGroup }) {
   }
 
   return (
-    <aside className={`drawer${leaving ? ' leaving' : ''}`} aria-label="专线详情" inert={leaving}>
+    <aside className={`drawer${onTop ? ' on-top' : ''}${leaving ? ' leaving' : ''}`} aria-label="专线详情" inert={leaving || covered}>
       <div className="drawer-header">
         <div>
           <p>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { Loader, Metric, Notice } from './GroupRevenue.jsx';
-import { defaultManagers } from './ledger/config.js';
+import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
 import { money } from './utils.js';
 
 const types = [
@@ -77,6 +77,7 @@ function FollowCell({ row, onSaved }) {
  * lines and all are cancelled. Ranked so the most valuable come first, by group or per manager.
  */
 export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQuery, Badges }) {
+  const defaultManagers = useDefaultManagers();
   const [revision, setRevision] = useState(0);
   const [type, setType] = useState('never');
   const [view, setView] = useState('groups');
@@ -118,7 +119,7 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
     if (!onlyDefaults) return rows;
     const known = new Map(rows.map((row) => [row.name, row]));
     return defaultManagers.map((name) => known.get(name) || { name, never: 0, lost: 0, neverStrategic: 0, neverKey: 0, neverA: 0 });
-  }, [data, onlyDefaults]);
+  }, [data, onlyDefaults, defaultManagers]);
   const pick = (setter) => (event) => { setter(event.target.value); setPage(1); };
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const lost = type === 'lost';
@@ -158,7 +159,7 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
           </div>
           <div className="rev-scope">
             <div className="rev-segment" role="group" aria-label="客户经理快捷筛选">
-              <button aria-pressed={onlyDefaults} onClick={() => setOnlyDefaults(true)}>指定18位客户经理</button>
+              <button aria-pressed={onlyDefaults} onClick={() => setOnlyDefaults(true)}>{defaultManagersLabel(defaultManagers)}</button>
               <button aria-pressed={!onlyDefaults} onClick={() => setOnlyDefaults(false)}>全部客户经理</button>
             </div>
           </div>

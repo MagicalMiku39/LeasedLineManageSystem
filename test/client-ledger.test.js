@@ -6,6 +6,7 @@ import { currentTasks, describeRequest, progressOf, trackRequest, wasAnswered } 
 import { forecastState, kpiManagerRows } from '../client/src/kpiRows.js';
 import { changeSummaryText, dataFreshness } from '../client/src/ledgerChanges.js';
 import { describeSource, isAlertEvent } from '../client/src/securityLog.js';
+import { defaultManagersLabel, operationsSections, orderSections, readPreferences } from '../client/src/preferences.js';
 import { advancedFilterKeys, defaultManagers, defaultVisibleColumns, emptyFilters, statusTone, tableColumns } from '../client/src/ledger/config.js';
 import {
   moveColumn,
@@ -48,7 +49,7 @@ test('ledger list and export queries carry the same filters, sort and KPI scope;
   assert.equal(new URLSearchParams(ledgerExportQuery(emptyFilters, { sort, kpiMode: true })).get('kpiMode'), '1');
 });
 
-test('KPI manager rows keep all 18 managers with zeros and skip landed forecasts', () => {
+test('KPI manager rows keep every chosen manager with zeros and skip landed forecasts', () => {
   const managers = [{ manager_name: '张凯', added: 5, cancelled: 1 }, { manager_name: 'Other', added: 2, cancelled: 0 }];
   const forecasts = [
     { manager_name: '张凯', kind: 'added', remaining: 3 },
@@ -56,7 +57,7 @@ test('KPI manager rows keep all 18 managers with zeros and skip landed forecasts
     { manager_name: '张凯', kind: 'added', remaining: 0 },
     { manager_name: 'Newcomer', kind: 'added', remaining: 1 }
   ];
-  const defaults = kpiManagerRows(managers, forecasts, 'defaults');
+  const defaults = kpiManagerRows(managers, forecasts, defaultManagers);
   assert.equal(defaults.length, defaultManagers.length);
   assert.deepEqual(defaults[0], {
     manager_name: '张凯', added: 5, cancelled: 1, net: 4, forecastAdded: 3, forecastCancelled: 2, expectedNet: 5
@@ -64,9 +65,24 @@ test('KPI manager rows keep all 18 managers with zeros and skip landed forecasts
   assert.ok(defaults.slice(1).every((row) => row.added === 0 && row.net === 0));
   assert.ok(!defaults.some((row) => row.manager_name === 'Other'));
 
-  const all = kpiManagerRows(managers, forecasts, 'all');
+  const all = kpiManagerRows(managers, forecasts);
   assert.deepEqual(all.map((row) => row.manager_name), ['张凯', 'Other', 'Newcomer']);
   assert.equal(all[2].expectedNet, 1);
+});
+
+test('the 运营中心 menu keeps the saved order, adds what is new at the end and never ends up empty', () => {
+  const initial = operationsSections.map((item) => item.key);
+  assert.deepEqual(orderSections(null).map((item) => [item.key, item.visible]), initial.map((key) => [key, true]));
+  const saved = orderSections([{ key: 'kpi', visible: true }, { key: 'gone', visible: true }, { key: 'warnings', visible: false }, { key: 'kpi', visible: false }]);
+  assert.deepEqual(saved.slice(0, 2).map((item) => [item.key, item.label, item.visible]), [['kpi', 'KPI达成', true], ['warnings', '欠费销户预警', false]]);
+  assert.deepEqual(saved.slice(2).map((item) => item.key), initial.filter((key) => !['kpi', 'warnings'].includes(key)));
+  assert.ok(saved.slice(2).every((item) => item.visible));
+  assert.ok(orderSections(initial.map((key) => ({ key, visible: false }))).every((item) => item.visible));
+
+  assert.deepEqual(readPreferences(null).defaultManagers, defaultManagers);
+  assert.deepEqual(readPreferences({ defaultManagers: ['甲', '乙'] }).defaultManagers, ['甲', '乙']);
+  assert.equal(defaultManagersLabel(['甲', '乙']), '指定2位客户经理');
+  assert.deepEqual(kpiManagerRows([], [], ['甲']).map((row) => [row.manager_name, row.net]), [['甲', 0]]);
 });
 
 test('the import notice names only what changed, and pages say how current the data is', () => {

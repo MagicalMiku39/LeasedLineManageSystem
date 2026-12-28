@@ -69,7 +69,7 @@ function ImportSummary({ latest, onNavigate }) {
   );
 }
 
-function StrategicChanges({ strategic, onNavigate }) {
+function StrategicChanges({ strategic, onNavigate, onOpenGroup }) {
   if (!strategic.listed) {
     return (
       <div className="workbench-footer">
@@ -85,7 +85,7 @@ function StrategicChanges({ strategic, onNavigate }) {
         key: 'groupName',
         label: '集团',
         render: (row) => (
-          <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onNavigate({ view: 'operations', section: 'strategic', groupCode: row.groupCode })}>
+          <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onOpenGroup(row.groupCode)}>
             <strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small>
           </button>
         )
@@ -160,7 +160,7 @@ function MonthlyReport({ kpiMode }) {
  * 运营中心 → 导入概览: what the latest ledger import changed and what is left to act on. Each
  * part links to the page where it is handled; nothing here is a figure of its own.
  */
-export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
+export default function Workbench({ ref, kpiMode, refreshToken, onNavigate, onOpenGroup }) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState({ loading: true, data: null, error: '' });
 
@@ -266,7 +266,7 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate }) {
             <div className="rev-section-heading">
               <h3>战客异动 <span>{data.strategic.changes.length}</span></h3>
             </div>
-            {latest ? <StrategicChanges strategic={data.strategic} onNavigate={onNavigate} /> : <p className="workbench-note">导入台账后在这里显示。</p>}
+            {latest ? <StrategicChanges strategic={data.strategic} onNavigate={onNavigate} onOpenGroup={onOpenGroup} /> : <p className="workbench-note">导入台账后在这里显示。</p>}
           </section>
         </>
       )}

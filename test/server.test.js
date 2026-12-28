@@ -339,6 +339,36 @@ test('Excel import inserts and updates rows while preserving blank package fee',
   assert.equal(row.package_fee, 1200);
 });
 
+test('display settings are shared, checked, and fall back when unset', async () => {
+  const path = '/api/settings/preferences';
+  const put = (key, value) => request(`${path}/${key}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }) });
+  assert.equal((await fetch(`${baseUrl}${path}`)).status, 401);
+  assert.deepEqual(await (await request(path)).json(), { updated: {}, operationsSections: null, defaultManagers: null });
+
+  const sections = [{ key: 'kpi', visible: true }, { key: 'warnings', visible: false }];
+  const saved = await (await put('operationsSections', sections)).json();
+  assert.deepEqual(saved.operationsSections, sections);
+  assert.ok(saved.updated.operationsSections.at);
+  assert.equal((await put('operationsSections', [{ key: 'kpi', visible: false }])).status, 400);
+  assert.equal((await put('operationsSections', [{ key: 'kpi' }, { key: 'kpi' }])).status, 400);
+  assert.equal((await put('defaultManagers', [])).status, 400);
+  assert.equal((await put('defaultManagers', ['甲|乙'])).status, 400);
+  assert.equal((await put('constructor', [])).status, 404);
+  assert.deepEqual((await (await put('defaultManagers', [' 甲 ', '乙', '甲', ''])).json()).defaultManagers, ['甲', '乙']);
+  // A refused value leaves the saved one alone, and each setting is kept apart.
+  assert.deepEqual((({ operationsSections, defaultManagers }) => ({ operationsSections, defaultManagers }))(await (await request(path)).json()), { operationsSections: sections, defaultManagers: ['甲', '乙'] });
+
+  db.prepare(`INSERT INTO leased_line (group_code, group_name, group_product_code, product_status_name, manager_name, updated_at)
+    VALUES ('PREF1', '甲', 'PREF-1', '正常在用', '设置经理', ?), ('PREF1', '甲', 'PREF-2', '正式销户', '设置经理', ?)`).run(nowIso(), nowIso());
+  const { managers } = await (await request(`${path}/managers`)).json();
+  assert.deepEqual(managers.find((row) => row.name === '设置经理'), { name: '设置经理', activeLines: 1 });
+  db.exec("DELETE FROM leased_line WHERE group_code = 'PREF1'");
+
+  await put('operationsSections', null);
+  assert.equal((await (await put('defaultManagers', null)).json()).defaultManagers, null);
+  assert.equal(db.prepare('SELECT COUNT(*) AS c FROM app_preference').get().c, 0);
+});
+
 test('protected ledger APIs cover list, edit, batch, stats, performance and export', async () => {
   db.prepare(`INSERT INTO leased_line
     (group_code, group_name, group_product_code, product_name, product_status_name, ledger_status,
@@ -359,6 +389,21 @@ test('protected ledger APIs cover list, edit, batch, stats, performance and expo
   assert.equal(listData.total, 1);
   assert.equal(listData.rows[0].group_product_code, 'GP002');
   const id = listData.rows[0].id;
+
+  // 突出战客: the full list's 战客 groups count until a strategic list is imported, then that list alone.
+  const marks = async () => {
+    const data = await (await request('/api/ledger?kpiMode=0&pageSize=100')).json();
+    return { listed: data.strategicListed, codes: [...new Set(data.rows.filter((row) => row.strategic).map((row) => row.group_code))].sort() };
+  };
+  const betaCode = listData.rows[0].group_code;
+  assert.notEqual(betaCode, 'G003');
+  assert.deepEqual(await marks(), { listed: false, codes: [] });
+  db.prepare("INSERT INTO group_directory (group_code, group_name, segment) VALUES (?, 'Beta', '战客')").run(betaCode);
+  assert.deepEqual(await marks(), { listed: true, codes: [betaCode] });
+  db.prepare("INSERT INTO strategic_customer (group_code, group_name, manager_name) VALUES ('G003', 'Non KPI', 'Carol')").run();
+  assert.deepEqual(await marks(), { listed: true, codes: ['G003'] });
+  db.prepare("DELETE FROM strategic_customer WHERE group_code = 'G003'").run();
+  db.prepare('DELETE FROM group_directory WHERE group_code = ?').run(betaCode);
 
   const detail = await request(`/api/ledger/${id}`);
   assert.equal((await detail.json()).group_name, 'Beta');

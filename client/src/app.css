@@ -1135,7 +1135,7 @@ body:has(.app) {
   transform: translateX(14px);
 }
 
-.kpi-mode-toggle:focus-within {
+.kpi-mode-toggle:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1832,6 +1832,12 @@ button.stat-cell:focus-visible {
   transition: border-color var(--t-hover) ease, background-color var(--t-hover) ease, box-shadow var(--t-hover) ease;
 }
 
+/* The ledger's search box gives way first, so its tools stay on one row at 1200px. */
+.toolbar .search-box {
+  flex-basis: 180px;
+  min-width: 180px;
+}
+
 .search-box:focus-within,
 .operations-filters .operations-search:focus-within,
 .rev-search:focus-within,
@@ -1944,6 +1950,35 @@ button.stat-cell:focus-visible {
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 突出战客: the name turns blue and carries a suffix that a long name never cuts off. */
+.strategic-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-ink);
+}
+
+.strategic-group > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strategic-group > em {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+}
+
+.toolbar .strategic-toggle:has(input:disabled) {
+  color: var(--muted);
+  cursor: default;
 }
 
 .ledger-table tbody tr {
@@ -2761,6 +2796,276 @@ button.segment {
   border-color: transparent;
 }
 
+/* Of a line and a group open together, the one opened last lies on top; the group panel is the
+   wider one, so its edge stays in sight behind a line. */
+.drawer.on-top {
+  z-index: 11;
+}
+
+.group-panel {
+  --half: min(max(50vw, 600px), 780px, 100vw);
+  --ease-panel: cubic-bezier(.4, 0, .1, 1);
+  width: var(--half);
+  transition: width .42s var(--ease-panel);
+}
+
+.group-panel.expanded {
+  width: 100%;
+}
+
+.group-panel .drawer-header {
+  transition: padding .42s var(--ease-panel);
+}
+
+/* What the panel holds changes with its size and settles in as it moves. */
+.panel-full,
+.group-panel .drawer-body {
+  animation: appear .3s ease;
+}
+
+.panel-full {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px 48px 40px;
+}
+
+.group-panel.expanded .drawer-header {
+  padding-inline: 48px;
+}
+
+/* 展开 and 缩回: a tab on the panel's left edge, the side it opens towards. */
+.panel-handle {
+  position: absolute;
+  top: 50%;
+  left: -29px;
+  z-index: 1;
+  flex-direction: column;
+  gap: 6px;
+  width: 29px;
+  height: auto;
+  margin-top: -44px;
+  padding: 14px 0;
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 13px;
+  line-height: 1;
+  transition: left .42s var(--ease-panel), background-color .15s ease;
+}
+
+.panel-handle:hover {
+  background: var(--accent-soft);
+}
+
+.panel-handle svg {
+  transition: transform .15s ease;
+}
+
+.panel-handle:hover svg {
+  transform: translateX(-2px);
+}
+
+.panel-handle span {
+  letter-spacing: 3px;
+  writing-mode: vertical-rl;
+}
+
+.expanded .panel-handle {
+  left: 0;
+  border-right: 1px solid var(--line);
+  border-left: 0;
+  border-radius: 0 10px 10px 0;
+}
+
+.expanded .panel-handle:hover svg {
+  transform: translateX(2px);
+}
+
+.panel-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+
+.panel-export {
+  margin-left: auto;
+}
+
+.panel-full > .rev-caption {
+  margin-bottom: 12px;
+}
+
+/* No room beside the panel on a phone: the tab becomes a button above the name, on the left. */
+@media (max-width: 640px) {
+  .group-panel .drawer-header {
+    flex-wrap: wrap;
+  }
+
+  .drawer-header .panel-handle,
+  .expanded .drawer-header .panel-handle {
+    position: static;
+    flex-direction: row;
+    gap: 2px;
+    width: auto;
+    height: 32px;
+    margin: 0;
+    padding: 0 12px 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+  }
+
+  .panel-handle span {
+    letter-spacing: 0;
+    writing-mode: horizontal-tb;
+  }
+
+  .group-panel-title {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .group-panel.expanded .drawer-header,
+  .panel-full {
+    padding-inline: 16px;
+  }
+}
+
+.group-panel .drawer-header h2 {
+  overflow-wrap: anywhere;
+}
+
+.group-panel .drawer-header .group-panel-facts {
+  margin: 6px 0 0;
+}
+
+.drawer-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.drawer-body h3 > span {
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.panel-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 16px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-figures dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.panel-figures dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.panel-figures dd.panel-figure-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.panel-figures + * {
+  margin-top: 16px;
+}
+
+.panel-list {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+
+.panel-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.panel-list li,
+.panel-list button {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 0;
+  text-align: left;
+}
+
+.panel-list li:has(> button) {
+  min-height: 0;
+  padding: 0;
+}
+
+.panel-list button {
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+}
+
+.panel-list button:hover {
+  background: #f7f7f9;
+}
+
+.panel-list :is(li, button) > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-list strong,
+.panel-list small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-list strong {
+  font-weight: 400;
+}
+
+.panel-list button strong {
+  color: var(--accent-ink);
+}
+
+.panel-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.panel-amount {
+  min-width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-more {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .drawer-body {
   flex: 1;
   overflow: auto;
@@ -3273,6 +3578,10 @@ button.segment {
     justify-content: space-between;
     width: 100%;
     margin-left: 0;
+  }
+
+  .page-head-side:has(> .page-head-slot:only-child:empty) {
+    display: none;
   }
 
 

@@ -4,7 +4,7 @@ import DateInput from './components/DateInput.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import MultiSelectFilter from './components/MultiSelectFilter.jsx';
 import PageFrame from './components/PageHead.jsx';
-import { defaultManagers } from './ledger/config.js';
+import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
 import { money, netClass, signedMoney, signedNumber } from './utils.js';
 
 const day = (value) => (value ? String(value).slice(0, 10) : '—');
@@ -170,6 +170,7 @@ export default function ManagerDashboard({
   onOpenLine,
   onOpenGroup
 }) {
+  const defaultManagers = useDefaultManagers();
   const rows = data?.rows || [];
   // The manager whose lines are listed under the table; a second click on the name closes it.
   const [openManager, setOpenManager] = useState(null);
@@ -191,7 +192,7 @@ export default function ManagerDashboard({
     <main className="page manager-page" aria-label="客户经理规模与收入净增">
       <section className="manager-controls" aria-label="客户经理统计条件">
         <div className="scope-actions" role="group" aria-label="客户经理快捷筛选">
-          <button type="button" aria-pressed={showingDefaults} onClick={() => setSelectedManagers([...defaultManagers])}>指定18位客户经理</button>
+          <button type="button" aria-pressed={showingDefaults} onClick={() => setSelectedManagers([...defaultManagers])}>{defaultManagersLabel(defaultManagers)}</button>
           <button type="button" aria-pressed={showingAll} onClick={() => setSelectedManagers([])}>全部客户经理</button>
         </div>
         <label className="select-field">

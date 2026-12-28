@@ -1,15 +1,13 @@
-import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useState } from 'react';
 import { ChevronLeft, ChevronRight, FileSpreadsheet, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
-import { arpuNote, DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
-import { GroupedBars } from './charts.jsx';
+import { GroupBadges } from './GroupProfile.jsx';
+import { Loader, Metric, Notice } from './GroupRevenue.jsx';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
-import { confidenceName } from './kpiRows.js';
 import Prospects from './Prospects.jsx';
-import { changeFieldLabels, changeTypeLabel } from './ledgerChanges.js';
 import { saveFromServer } from './saveFile.js';
-import { beijingTime, money } from './utils.js';
+import { beijingTime } from './utils.js';
 import './operations.css';
 
 const lineFilters = [
@@ -27,11 +25,6 @@ const markFilters = [
 ];
 const levels = ['A', 'B', 'C', 'D'];
 const views = [{ key: 'all', label: '全部集团' }, { key: 'prospects', label: '潜客清单' }];
-const lineKinds = { active: '在用', cancelled: '已销户', other: '未开通或回退' };
-const kindRanks = { active: 3, cancelled: 2, other: 1 };
-const strategicStatus = { penetrated: '已渗透', lost: '已流失', untouched: '未渗透' };
-const warningLevels = { cancel: '待销户', red: '红色', yellow: '黄色', green: '绿色' };
-const day = (value) => (value ? String(value).slice(0, 10) : '—');
 const count = (value) => (value == null ? '—' : Number(value).toLocaleString('zh-CN'));
 const dataMonth = (value) => (/^\d{6}$/.test(value || '') ? `${value.slice(0, 4)}年${Number(value.slice(4))}月` : value || '');
 const revenue = (value) => (value == null ? '—' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -51,17 +44,6 @@ function useResource(path, revision) {
     return () => controller.abort();
   }, [path, revision]);
   return state;
-}
-
-/** The small marks beside a group's name: key-customer category, strategic, and not on the list. */
-export function GroupBadges({ group }) {
-  return (
-    <>
-      {group.keyCategory && <span className={`group-badge ${group.keyCategory.includes('139') ? 'group-badge-key139' : 'group-badge-key'}`}>{group.keyCategory}</span>}
-      {group.strategic && <span className="group-badge group-badge-strategic">战客</span>}
-      {!group.listed && <span className="group-badge group-badge-muted" title="台账里有这个集团的专线，但全量集团清单中没有它">未在清单</span>}
-    </>
-  );
 }
 
 // Reading the file changes nothing; the list is replaced only after the confirmation.
@@ -148,159 +130,15 @@ function ImportPanel({ onDone, onClose }) {
   );
 }
 
-function RevenueTrend({ code, revision }) {
-  const state = useResource(`/revenue/groups/${encodeURIComponent(code)}`, revision);
-  const rows = (state.data?.trend || []).filter((row) => row.totalRevenue != null || row.lineRevenue != null);
-  return (
-    <section className="rev-section">
-      <div className="rev-section-heading"><h3>收入</h3></div>
-      {state.loading ? <Loader /> : rows.length ? (
-        <GroupedBars
-          label="月度集团收入与专线收入"
-          series={[{ key: 'total', label: '集团收入' }, { key: 'line', label: '专线收入' }]}
-          format={revenue}
-          rows={rows.map((row) => ({ key: row.month, label: row.month, sublabel: row.managerName, note: arpuNote(row), values: { total: row.totalRevenue, line: row.lineRevenue } }))}
-        />
-      ) : <p className="group-empty">{state.error || '已导入的收入报表中没有这个集团'}</p>}
-    </section>
-  );
-}
-
-function Profile({ data, code, revision, onOpenLine }) {
-  const { group, lines, warnings, changes, forecasts, statuses, products } = data;
-  const [showMore, setShowMore] = useState(false);
-  const rankedLines = useMemo(() => lines.map((line) => ({ ...line, kindRank: kindRanks[line.kind] })), [lines]);
-  const more = group.more;
-  return (
-    <>
-      <div className="rev-group-heading">
-        <div>
-          <span className="rev-eyebrow">{group.groupCode}</span>
-          <h2 className="group-title">{group.groupName || '未填写集团名称'}<GroupBadges group={group} /></h2>
-          <p>
-            客户经理 {group.managerName || '未知'}
-            {group.managerMismatch && <span className="group-note">（以台账为准；全量清单登记为 {group.directoryManager}）</span>}
-            {group.level && <> · 集团级别 {group.level}</>}
-            {group.segment && <> · {group.segment}</>}
-          </p>
-        </div>
-        {group.strategicStatus && <span className={`rev-label strategic-status-${group.strategicStatus}`}>战客 · {strategicStatus[group.strategicStatus]}</span>}
-      </div>
-
-      <section className="rev-metrics rev-metrics-five" aria-label="集团概览">
-        <Metric label="在用专线" value={group.activeLines} note="正常在用、停机执行中、停机" />
-        <Metric label="已销户专线" value={group.cancelledLines} />
-        <Metric label="在用月资费" value={money(group.activeMonthlyFee)} note="实际月资费优先，否则活动套餐资费" />
-        <Metric label="总欠费" value={money(group.totalArrears)} className={group.totalArrears > 0 ? 'rev-negative' : ''} />
-        <Metric
-          label={data.arpuMonth ? `专线 ARPU（${data.arpuMonth}）` : '专线 ARPU'}
-          value={group.arpu == null ? '—' : revenue(group.arpu)}
-          note={!data.arpuMonth ? '还没有导入收入报表' : group.arpu == null ? (group.arpuLineCount === null ? '这个月的收入报表中没有这个集团' : '月底没有在用专线，无法计算') : `专线收入 ÷ 月底在用专线 ${group.arpuLineCount} 条`}
-        />
-      </section>
-
-      {more && (
-        <section className="group-more">
-          <button type="button" className="text-button" aria-expanded={showMore} onClick={() => setShowMore((value) => !value)}>
-            {showMore ? '收起更多信息' : '显示更多信息'}
-          </button>
-          {showMore && (
-            <dl className="strategic-preview">
-              <dt>微网格</dt><dd>{more.microGrid || '—'}</dd>
-              <dt>入网时间</dt><dd>{day(more.joinedAt)}</dd>
-              <dt>成员到达数</dt><dd>{count(more.memberCount)}</dd>
-              <dt>企业员工数</dt><dd>{count(more.employeeCount)}</dd>
-              <dt>移动成员数</dt><dd>{count(more.mobileMemberCount)}</dd>
-              <dt>成员出账金额</dt><dd>{more.memberBilling == null ? '—' : money(more.memberBilling)}</dd>
-              <dt>数据月份</dt><dd>{dataMonth(group.dataMonth) || '—'}（来自全量集团清单）</dd>
-            </dl>
-          )}
-        </section>
-      )}
-
-      <section className="rev-section">
-        <div className="rev-section-heading"><h3>专线 <span>{lines.length}</span></h3></div>
-        {lines.length ? (
-          <>
-            <div className="group-tallies">
-              <p><span>状态</span>{statuses.map((item) => <span key={item.name} className="group-tally">{item.name} <strong>{item.count}</strong></span>)}</p>
-              {products.length > 0 && <p><span>在用产品</span>{products.map((item) => <span key={item.name} className="group-tally">{item.name} <strong>{item.count}</strong></span>)}</p>}
-            </div>
-            <DataTable rows={rankedLines} rowKey="id" initialSort="kindRank" columns={[
-              { key: 'group_product_code', label: '集团产品编码', render: (row) => <button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button> },
-              { key: 'kindRank', label: '类别', render: (row) => <span className={row.kind === 'active' ? 'rev-positive' : row.kind === 'cancelled' ? 'rev-negative' : ''}>{lineKinds[row.kind]}</span> },
-              { key: 'group_user_name', label: '专线名称' },
-              { key: 'product_name', label: '产品名称' },
-              { key: 'status', label: '状态' },
-              { key: 'manager_name', label: '客户经理' },
-              { key: 'start_time', label: '开始时间', render: (row) => day(row.start_time) },
-              { key: 'status_time', label: '状态时间', render: (row) => day(row.status_time) },
-              { key: 'monthly_fee', label: '月资费', numeric: true, render: (row) => money(row.monthly_fee) },
-              { key: 'total_arrears', label: '欠费', numeric: true, render: (row) => <span className={row.total_arrears > 0 ? 'rev-negative' : ''}>{money(row.total_arrears)}</span> }
-            ]} />
-          </>
-        ) : <p className="group-empty">{group.inLedger ? '当前台账范围内没有这个集团的专线（可关闭 KPI统计模式 查看全部产品）' : '尚未开通专线：台账中没有这个集团的专线'}</p>}
-      </section>
-
-      <section className="rev-section">
-        <div className="rev-section-heading"><h3>欠费销户风险 <span>{warnings.length}</span></h3><span className="rev-caption">截至 {data.warningsAsOf}</span></div>
-        {warnings.length ? (
-          <DataTable rows={warnings} rowKey="id" initialSort="stopped_days" columns={[
-            { key: 'group_product_code', label: '集团产品编码', render: (row) => <button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button> },
-            { key: 'product_name', label: '产品名称' },
-            { key: 'stopped_days', label: '停机时长', numeric: true, render: (row) => <span className={`operations-duration operations-level-${row.warning_level}`}>{row.stopped_days} 天</span> },
-            { key: 'warning_level', label: '预警等级', sortable: false, render: (row) => <span className={`operations-risk operations-level-${row.warning_level}`}>{warningLevels[row.warning_level]}</span> },
-            { key: 'status_time', label: '停机时间', render: (row) => day(row.status_time) },
-            { key: 'total_arrears', label: '总欠费', numeric: true, render: (row) => money(row.total_arrears) }
-          ]} />
-        ) : <p className="group-empty">没有停机且欠费的专线</p>}
-      </section>
-
-      <RevenueTrend code={code} revision={revision} />
-
-      <section className="rev-section">
-        <div className="rev-section-heading"><h3>KPI 预计任务 <span>{forecasts.length}</span></h3></div>
-        {forecasts.length ? (
-          <DataTable rows={forecasts} rowKey="id" initialSort="id" columns={[
-            { key: 'id', label: '月份', render: (row) => `${row.year}年${row.month}月` },
-            { key: 'kind', label: '类别', render: (row) => <span className={row.kind === 'cancelled' ? 'rev-negative' : 'rev-positive'}>{row.kind === 'cancelled' ? '预计销户' : '预计新增'}</span> },
-            { key: 'confidence', label: '把握度', sortable: false, render: (row) => confidenceName(row.kind, row.confidence) },
-            { key: 'product_type', label: '产品类型' },
-            { key: 'line_count', label: '条数', numeric: true },
-            { key: 'landed_count', label: '已落地', numeric: true },
-            { key: 'archive_status', label: '状态', sortable: false, render: (row) => (row.archive_status ? `已归档 · ${row.archive_status === 'done' ? '已完结' : '未完结'}${row.archive_reason ? `（${row.archive_reason}）` : ''}` : '进行中') },
-            { key: 'latest_note', label: '最新进展', sortable: false, render: (row) => (row.latest_note ? <span className="group-wrap" title={row.latest_note}>{row.latest_note}<small>{beijingTime(row.latest_at)}</small></span> : '—') }
-          ]} />
-        ) : <p className="group-empty">没有登记这个集团的预计任务</p>}
-      </section>
-
-      <section className="rev-section">
-        <div className="rev-section-heading"><h3>最近导入变化 <span>{changes.length}</span></h3></div>
-        {changes.length ? (
-          <DataTable rows={changes} rowKey="id" initialSort="id" columns={[
-            { key: 'id', label: '时间', render: (row) => beijingTime(row.created_at) },
-            { key: 'change_type', label: '变化', render: (row) => changeTypeLabel(row.change_type) },
-            { key: 'group_product_code', label: '集团产品编码', render: (row) => (row.line_id ? <button className="rev-link" onClick={() => onOpenLine(row.line_id)}>{row.group_product_code || `记录 ${row.line_id}`}</button> : row.group_product_code || '—') },
-            { key: 'field_name', label: '内容', sortable: false, render: (row) => (row.field_name
-              ? <span className="group-wrap">{changeFieldLabels[row.field_name] || row.field_name}：{row.old_value || '—'} → {row.new_value || '—'}</span>
-              : row.note || '—') }
-          ]} />
-        ) : <p className="group-empty">最近的导入没有改动这个集团的专线</p>}
-      </section>
-    </>
-  );
-}
-
 /**
- * 集团: every group on the full group list together with every group the ledger has lines for,
- * and one page per group that gathers its lines, arrears risk, revenue, forecasts and changes.
+ * 集团: every group on the full group list together with every group the ledger has lines for.
+ * A click on one opens the group panel.
  */
-export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, onForecast }) {
+export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onForecast }) {
   const [revision, setRevision] = useState(0);
   // 全部集团, or the prospect list: groups with no line in service.
   const [tab, setTab] = useState('all');
   const [prospectQuery, setProspectQuery] = useState('');
-  const [code, setCode] = useState(null);
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const [lines, setLines] = useState('');
@@ -312,11 +150,6 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
   const [exportError, setExportError] = useState('');
   const refresh = () => setRevision((value) => value + 1);
 
-  // Another page opens one group's profile; a click on the menu comes back to the list.
-  useEffect(() => {
-    if (focus) setCode(focus.groupCode ?? null);
-  }, [focus]);
-
   // Typing searches after a short pause, so each keystroke does not ask the server.
   useEffect(() => {
     const timer = setTimeout(() => { setSearch(typed.trim()); setPage(1); }, 300);
@@ -325,28 +158,25 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
 
   const filterQuery = new URLSearchParams({ kpiMode: kpiMode ? '1' : '0', ...(search && { search }), ...(lines && { lines }), ...(mark && { mark }), ...(level && { level }) }).toString();
   const stamp = `${revision}:${refreshToken}`;
-  const list = useResource(code || tab !== 'all' ? null : `/groups?${filterQuery}&page=${page}`, stamp);
-  const profile = useResource(code ? `/groups/${encodeURIComponent(code)}?kpiMode=${kpiMode ? '1' : '0'}` : null, stamp);
+  const list = useResource(tab !== 'all' ? null : `/groups?${filterQuery}&page=${page}`, stamp);
 
   useImperativeHandle(ref, () => ({
     refresh,
-    openImport: () => { setCode(null); setTab('all'); setImporting(true); },
+    openImport: () => { setTab('all'); setImporting(true); },
     exportData: () => {
       setExportError('');
-      saveFromServer(tab === 'prospects' && !code && prospectQuery ? `/groups/prospects/export?${prospectQuery}` : `/groups/export?${filterQuery}`, '集团清单.xlsx')
+      saveFromServer(tab === 'prospects' && prospectQuery ? `/groups/prospects/export?${prospectQuery}` : `/groups/export?${filterQuery}`, '集团清单.xlsx')
         .catch((failure) => setExportError(`导出失败：${failure.message}`));
     }
-  }), [filterQuery, tab, code, prospectQuery]);
+  }), [filterQuery, tab, prospectQuery]);
 
   const data = list.data;
   const imported = data?.list;
   const summary = data?.summary;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const pick = (setter) => (event) => { setter(event.target.value); setPage(1); };
-  const failure = code ? profile.error : tab === 'all' ? list.error : '';
-  // A tab always leads to its list, also from a group's profile.
+  const failure = tab === 'all' ? list.error : '';
   function openView(next) {
-    setCode(null);
     setTab(next);
     if (next === 'prospects') setImporting(false);
   }
@@ -355,21 +185,16 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
     <PageFrame
       title="集团"
       tabs={<SubTabs label="集团" items={views} active={tab} onChange={openView} />}
-      side={!code && imported && (
+      side={imported && (
         <span className="subtle" title={`全量集团清单：${imported.file_name || '未命名'}，${count(imported.row_count)} 个集团`}>
           {imported.data_month ? `全量清单 ${dataMonth(imported.data_month)} · ` : '全量清单 '}{beijingTime(imported.imported_at)} 导入
         </span>
       )}
     >
     <main className="revenue-page groups-page">
-      {code && (
-        <div className="rev-breadcrumbs">
-          <button onClick={() => setCode(null)}>{tab === 'prospects' ? '潜客清单' : '全部集团'}</button><ChevronRight size={14} /><span>集团档案</span>
-        </div>
-      )}
-      {!code && tab === 'all' && data && !imported && <Notice>还没有导入全量集团清单，当前只有台账中的集团。点击顶部“导入 Excel”导入。</Notice>}
+      {tab === 'all' && data && !imported && <Notice>还没有导入全量集团清单，当前只有台账中的集团。点击顶部“导入 Excel”导入。</Notice>}
       {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
-      {importing && !code && (
+      {importing && (
         <ImportPanel
           onClose={() => setImporting(false)}
           onDone={(result) => {
@@ -383,16 +208,14 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
       {exportError && <Notice error>{exportError}</Notice>}
       {failure && <Notice error>{failure}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
 
-      <div className="view-in" key={code || tab}>
-      {code ? (
-        profile.data ? <Profile data={profile.data} code={code} revision={stamp} onOpenLine={onOpenLine} /> : profile.loading ? <Loader /> : null
-      ) : tab === 'prospects' ? (
+      <div className="view-in" key={tab}>
+      {tab === 'prospects' ? (
         <Prospects
           kpiMode={kpiMode}
           stamp={stamp}
           Badges={GroupBadges}
           onQuery={setProspectQuery}
-          onOpenGroup={(groupCode) => { setCode(groupCode); window.scrollTo(0, 0); }}
+          onOpenGroup={onOpenGroup}
           onForecast={onForecast}
         />
       ) : !data ? (list.loading ? <Loader /> : null) : (
@@ -428,7 +251,7 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenLine, focus, 
                   {data.rows.map((row) => (
                     <tr key={row.groupCode}>
                       <td>
-                        <button className="rev-link rev-cell-stack rev-group-name" onClick={() => { setCode(row.groupCode); window.scrollTo(0, 0); }}>
+                        <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onOpenGroup(row.groupCode)}>
                           <strong>{row.groupName || '未填写集团名称'}</strong>
                           <small>{row.groupCode}</small>
                         </button>

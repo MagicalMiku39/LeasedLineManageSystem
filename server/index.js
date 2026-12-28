@@ -30,8 +30,9 @@ import { createWarningsRouter } from './lib/warnings.js';
 import { createArrearsRouter } from './lib/arrears.js';
 import { createContractsRouter } from './lib/contracts.js';
 import { createKpiRouter } from './lib/kpi.js';
+import { createPreferencesRouter } from './lib/preferences.js';
 import { createStrategicRouter } from './lib/strategic.js';
-import { createGroupsRouter } from './lib/groups.js';
+import { createGroupsRouter, markStrategic } from './lib/groups.js';
 import { createShareService } from './lib/share.js';
 import { createExtensionRouter } from './lib/extension.js';
 import { createFillPort, securityHeaders } from './lib/fill-port.js';
@@ -662,9 +663,11 @@ app.get('/api/ledger', (req, res) => {
      ${order.sql}
      LIMIT ? OFFSET ?`
   ).all(...where.params, pageSize, offset);
+  const marked = markStrategic(db, rows);
 
   res.json({
-    rows,
+    rows: marked.rows,
+    strategicListed: marked.listed,
     page,
     pageSize,
     total,
@@ -1317,6 +1320,8 @@ app.use('/api/groups', createGroupsRouter({
   beforeReplace: (req, fileName) => backups.create('group-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
 }));
 app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, arrears: arrearsRouter, zeroBilling: zeroBillingRouter, repairName: repairMojibake }));
+// After the group directory's own tables exist: its managers are among those to choose from.
+app.use('/api/settings/preferences', createPreferencesRouter({ db, currentUser }));
 // 专线经营月报: one month as a Word report and an Excel workbook.
 app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter, arrears: arrearsRouter }));
 

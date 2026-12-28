@@ -3,7 +3,7 @@ import { ChevronRight, Download, FileSpreadsheet, RefreshCw, Search, Upload, X }
 import { apiBase, isAbort, jsonBody, requestJson } from './api.js';
 import { DataTable, Loader, Metric, Notice } from './GroupRevenue.jsx';
 import { PageSide } from './components/PageHead.jsx';
-import { defaultManagers } from './ledger/config.js';
+import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
 import { beijingTime, money } from './utils.js';
 import { saveWorkbook } from './saveFile.js';
@@ -24,7 +24,6 @@ const statusFilters = [
   { key: 'notPenetrated', label: '未渗透+已流失', test: (row) => row.status !== 'penetrated' }
 ];
 const filterByKey = Object.fromEntries(statusFilters.map((item) => [item.key, item]));
-const lineKinds = { active: '在网', cancelled: '已销户', other: '未开通或回退' };
 const day = (value) => (value ? String(value).slice(0, 10) : '—');
 const percent = (value) => (value == null ? '—' : `${(value * 100).toFixed(1)}%`);
 // A set of groups as parts of a whole, in the same order as the metrics.
@@ -63,11 +62,11 @@ function tally(rows) {
 }
 
 /**
- * One row per manager on the list. With the 18 managers selected, each of them has a row even
+ * One row per manager on the list. With `chosen` managers selected, each of them has a row even
  * when no strategic group is theirs, so a gap shows as 0 rather than disappearing.
  */
-function managerReport(groups, onlyDefaults) {
-  const byManager = new Map(onlyDefaults ? defaultManagers.map((name) => [name, []]) : []);
+function managerReport(groups, chosen) {
+  const byManager = new Map(chosen.map((name) => [name, []]));
   for (const row of groups) {
     const name = row.managerName || '';
     if (!byManager.has(name)) byManager.set(name, []);
@@ -158,79 +157,32 @@ function ImportPanel({ onDone, onClose }) {
   );
 }
 
-// Sorting puts the highest rank first: lines in service, then cancelled, then the rest.
-const kindRanks = { active: 3, cancelled: 2, other: 1 };
-
-function GroupDetail({ data, onOpenLine, onOpenGroup }) {
-  const { group, lines } = data;
-  const rankedLines = useMemo(() => lines.map((line) => ({ ...line, kindRank: kindRanks[line.kind] })), [lines]);
-  return (
-    <>
-      <div className="rev-group-heading">
-        <div>
-          <span className="rev-eyebrow">{onOpenGroup ? <button type="button" className="group-link" title="查看集团档案" onClick={() => onOpenGroup(group.groupCode)}>{group.groupCode} · 集团档案</button> : group.groupCode}</span>
-          <h2>{group.groupName || '未填写集团名称'}</h2>
-          <p>{group.managerName || '客户经理未知'}</p>
-        </div>
-        <span className={`rev-label strategic-status-${group.status}`}>{statusLabel[group.status]}</span>
-      </div>
-      <section className="rev-metrics" aria-label="集团概览">
-        <Metric label="在网专线" value={group.activeLines} note="正常在用、停机执行中、停机" />
-        <Metric label="已销户专线" value={group.cancelledLines} />
-        <Metric label="在网月资费" value={money(group.activeMonthlyFee)} note="实际月资费优先，否则活动套餐资费" />
-        <Metric label="台账记录" value={lines.length} note="含未开通或回退" />
-      </section>
-      <section className="rev-section">
-        <DataTable rows={rankedLines} rowKey="id" initialSort="kindRank" columns={[
-          { key: 'group_product_code', label: '集团产品编码', render: (row) => <button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button> },
-          { key: 'kindRank', label: '类别', render: (row) => <span className={row.kind === 'active' ? 'rev-positive' : row.kind === 'cancelled' ? 'rev-negative' : ''}>{lineKinds[row.kind]}</span> },
-          { key: 'group_user_name', label: '专线名称' },
-          { key: 'product_name', label: '产品名称' },
-          { key: 'status', label: '状态' },
-          { key: 'bandwidth', label: '带宽' },
-          { key: 'start_time', label: '开始时间', render: (row) => day(row.start_time) },
-          { key: 'status_time', label: '状态时间', render: (row) => day(row.status_time) },
-          { key: 'monthly_fee', label: '月资费', numeric: true, render: (row) => money(row.monthly_fee) }
-        ]} empty="台账中没有这个集团的专线" />
-      </section>
-    </>
-  );
-}
-
 /**
  * 战客专线渗透: every group on the strategic customer list, by whether it has lines in service
  * (已渗透), had them and lost them all (已流失), or never had any (未渗透); by group, or as a
  * penetration report per manager.
  */
-export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenLine, focus, onOpenGroup }) {
+export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenGroup }) {
+  const defaultManagers = useDefaultManagers();
   const [revision, setRevision] = useState(0);
   const [view, setView] = useState('groups');
   const [manager, setManager] = useState(null);
   const [status, setStatus] = useState('all');
   const [keyword, setKeyword] = useState('');
   const [onlyDefaults, setOnlyDefaults] = useState(false);
-  const [group, setGroup] = useState(null);
   const [importing, setImporting] = useState(false);
   const [message, setMessage] = useState('');
   const [exportError, setExportError] = useState('');
   const query = `kpiMode=${kpiMode ? '1' : '0'}`;
   const overview = useStrategic(`/strategic?${query}`, `${revision}:${refreshToken}`);
-  const detail = useStrategic(group ? `/strategic/groups/${encodeURIComponent(group)}?${query}` : null, `${revision}:${refreshToken}`);
   const refresh = () => setRevision((value) => value + 1);
-
-  // Another page (the 工作台) can open one group directly; each request carries its own nonce.
-  useEffect(() => {
-    if (!focus?.groupCode) return;
-    setManager(null);
-    setGroup(focus.groupCode);
-  }, [focus]);
 
   const all = overview.data?.groups || [];
   const scoped = useMemo(() => all.filter((row) => (manager === null
     ? !onlyDefaults || defaultManagers.includes(row.managerName)
-    : (row.managerName || '') === manager)), [all, onlyDefaults, manager]);
+    : (row.managerName || '') === manager)), [all, onlyDefaults, manager, defaultManagers]);
   const totals = useMemo(() => tally(scoped), [scoped]);
-  const managers = useMemo(() => managerReport(scoped, onlyDefaults && manager === null), [scoped, onlyDefaults, manager]);
+  const managers = useMemo(() => managerReport(scoped, onlyDefaults && manager === null ? defaultManagers : []), [scoped, onlyDefaults, manager, defaultManagers]);
   const rows = useMemo(() => scoped.filter((row) => filterByKey[status].test(row)
     && `${row.groupCode} ${row.groupName || ''} ${row.managerName || ''}`.includes(keyword.trim())), [scoped, status, keyword]);
   const showingManagers = view === 'managers' && manager === null;
@@ -250,7 +202,7 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
     refresh,
     openImport: () => setImporting(true),
     exportData: async () => {
-      const exportRows = group ? detail.data?.lines : showingManagers ? managers : rows;
+      const exportRows = showingManagers ? managers : rows;
       if (!exportRows?.length) return;
       setExportError('');
       try {
@@ -258,43 +210,36 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
         const XLSX = module.default || module;
         const book = XLSX.utils.book_new();
         const reportRow = (row, name) => ({ 客户经理: name, 战客集团: row.total, 已渗透: row.penetrated, 渗透率: row.penetrationRate, 已流失: row.lost, 未渗透: row.untouched, '未渗透+已流失': row.notPenetrated, 在网专线: row.activeLines, 在网月资费: row.activeMonthlyFee });
-        const sheet = group
-          ? exportRows.map((row) => ({ 集团产品编码: row.group_product_code, 类别: lineKinds[row.kind], 专线名称: row.group_user_name, 产品名称: row.product_name, 状态: row.status, 带宽: row.bandwidth, 开始时间: day(row.start_time), 状态时间: day(row.status_time), 月资费: row.monthly_fee }))
-          : showingManagers
+        const sheet = showingManagers
             ? [...exportRows.map((row) => reportRow(row, row.name || '未填写')), reportRow(totals, '合计')]
             : exportRows.map((row) => ({ 集团编码: row.groupCode, 集团名称: row.groupName, 客户经理: row.managerName, 渗透状态: statusLabel[row.status], 在网专线: row.activeLines, 已销户专线: row.cancelledLines, 在网月资费: row.activeMonthlyFee, 最早在网开通: day(row.firstStartAt), 最近销户: day(row.lastCancelledAt) }));
         const worksheet = XLSX.utils.json_to_sheet(sheet);
-        if (showingManagers && !group) {
+        if (showingManagers) {
           sheet.forEach((_, index) => {
             const cell = worksheet[XLSX.utils.encode_cell({ r: index + 1, c: 3 })];
             if (cell?.t === 'n') cell.z = '0.0%';
           });
         }
-        XLSX.utils.book_append_sheet(book, worksheet, group ? '集团专线' : showingManagers ? '客户经理渗透率' : '战客渗透');
-        await saveWorkbook(XLSX, book, group
-          ? `战客专线-${group}.xlsx`
-          : showingManagers ? '战客渗透率-客户经理.xlsx' : `战客专线渗透-${manager !== null ? `${manager || '未填写'}-` : ''}${filterByKey[status].label}.xlsx`);
+        XLSX.utils.book_append_sheet(book, worksheet, showingManagers ? '客户经理渗透率' : '战客渗透');
+        await saveWorkbook(XLSX, book, showingManagers ? '战客渗透率-客户经理.xlsx' : `战客专线渗透-${manager !== null ? `${manager || '未填写'}-` : ''}${filterByKey[status].label}.xlsx`);
       } catch (failure) {
         setExportError(`导出失败：${failure.message}`);
       }
     }
-  }), [group, detail.data, rows, managers, totals, showingManagers, manager, status]);
+  }), [rows, managers, totals, showingManagers, manager, status]);
 
   const list = overview.data?.list;
   // No strategic list yet: the groups the full group list marks as 战客 stand in.
   const standIn = overview.data?.from === 'directory' && overview.data.summary.total > 0;
-  const failure = group ? detail.error : overview.error;
-  const loading = group ? detail.loading : overview.loading;
+  const { error: failure, loading } = overview;
 
   return (
     <div className="revenue-page strategic-page">
       {list && <PageSide><span className="subtle" title={`战客清单：${list.file_name || '未命名'}`}>战客清单 {list.row_count} 个集团 · {beijingTime(list.imported_at)} 导入</span></PageSide>}
       {!list && standIn && <PageSide><span className="subtle" title="尚未单独导入战客清单；导入后以战客清单为准">取自全量清单中标识为“战客”的 {overview.data.summary.total} 个集团</span></PageSide>}
-      {(manager !== null || group) && (
+      {manager !== null && (
         <div className="rev-breadcrumbs">
-          <button onClick={() => { setGroup(null); setManager(null); }}>战客总览</button>
-          {manager !== null && <><ChevronRight size={14} /><button onClick={() => setGroup(null)}>{manager || '未填写客户经理'}</button></>}
-          {group && <><ChevronRight size={14} /><span>集团详情</span></>}
+          <button onClick={() => setManager(null)}>战客总览</button><ChevronRight size={14} /><span>{manager || '未填写客户经理'}</span>
         </div>
       )}
       {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
@@ -304,7 +249,6 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
           onClose={() => setImporting(false)}
           onDone={(result) => {
             setImporting(false);
-            setGroup(null);
             setManager(null);
             setMessage(`战客清单已导入：${result.rowCount} 个集团。${result.backupError ? `注意：替换前的自动备份没有成功（${result.backupError}），请到“设置”查看。` : ''}`);
             refresh();
@@ -313,7 +257,7 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
       )}
       {failure && <Notice error>{failure}<button onClick={refresh}><RefreshCw size={14} />重试</button></Notice>}
 
-      {loading && !overview.data ? <Loader /> : group ? (detail.data ? <GroupDetail data={detail.data} onOpenLine={onOpenLine} onOpenGroup={onOpenGroup} /> : detail.loading ? <Loader /> : null) : !list && !standIn ? (
+      {loading && !overview.data ? <Loader /> : !list && !standIn ? (
         <section className="rev-empty">
           <FileSpreadsheet size={42} strokeWidth={1.3} />
           <h2>还没有战客清单</h2>
@@ -328,14 +272,14 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
               <button aria-pressed={view === 'groups' || manager !== null} onClick={() => switchView('groups')}>按集团</button>
             </div>
             <div className="rev-segment" role="group" aria-label="客户经理快捷筛选">
-              <button aria-pressed={manager === null && onlyDefaults} onClick={() => { setOnlyDefaults(true); setManager(null); }}>指定18位客户经理</button>
+              <button aria-pressed={manager === null && onlyDefaults} onClick={() => { setOnlyDefaults(true); setManager(null); }}>{defaultManagersLabel(defaultManagers)}</button>
               <button aria-pressed={manager === null && !onlyDefaults} onClick={() => { setOnlyDefaults(false); setManager(null); }}>全部客户经理</button>
             </div>
             <span role="status">{manager !== null ? `只看 ${manager || '未填写客户经理'}` : onlyDefaults ? '其他客户经理的集团未显示' : ''}</span>
           </div>
 
           <section className="rev-metrics" aria-label="渗透概览">
-            <Metric label="战客集团" value={totals.total} note={manager !== null ? `${manager || '未填写客户经理'}名下` : onlyDefaults ? '指定 18 位客户经理名下' : '清单中全部集团'} />
+            <Metric label="战客集团" value={totals.total} note={manager !== null ? `${manager || '未填写客户经理'}名下` : onlyDefaults ? `指定 ${defaultManagers.length} 位客户经理名下` : '清单中全部集团'} />
             <Metric label="已渗透" value={totals.penetrated} className="rev-positive" note={`渗透率 ${percent(totals.penetrationRate)}`} />
             <Metric label="已流失" value={totals.lost} className={totals.lost > 0 ? 'rev-negative' : ''} note="曾有专线，现已全部销户" />
             <Metric label="未渗透" value={totals.untouched} note={`从未有过专线 · 含已流失共 ${totals.notPenetrated}`} />
@@ -375,7 +319,7 @@ export default function StrategicCustomers({ ref, kpiMode, refreshToken, onOpenL
                 </select>
               </div>
               <DataTable key={status} rows={rows} rowKey="groupCode" initialSort={{ lost: 'lastCancelledAt', untouched: 'groupName', notPenetrated: 'cancelledLines' }[status] || 'activeMonthlyFee'} columns={[
-                { key: 'groupName', label: '集团', render: (row) => <button className="rev-link rev-cell-stack rev-group-name" onClick={() => setGroup(row.groupCode)}><strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small></button> },
+                { key: 'groupName', label: '集团', render: (row) => <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onOpenGroup(row.groupCode)}><strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small></button> },
                 { key: 'managerName', label: '客户经理' },
                 { key: 'status', label: '渗透状态', render: (row) => <span className={statusTone[row.status]}>{statusLabel[row.status]}</span> },
                 { key: 'activeLines', label: '在网专线', numeric: true },

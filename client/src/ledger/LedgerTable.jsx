@@ -3,8 +3,9 @@ import { fadeIn } from '../components/motion.js';
 import { displayMoney, displayValue, isBlank } from '../utils.js';
 import { statusTone } from './config.js';
 
-function cellContent(column, row) {
+function cellContent(column, row, strategic) {
   const value = column.render ? column.render(row) : row[column.key];
+  if (strategic) return <span className="strategic-group"><span>{displayValue(value)}</span><em>战客</em></span>;
   if (column.key === 'ledger_status' && !isBlank(value)) return <span className={`status-dot ${statusTone(value)}`}>{value}</span>;
   return column.money ? displayMoney(value) : displayValue(value);
 }
@@ -21,6 +22,7 @@ export default function LedgerTable({
   onToggleRow,
   onToggleAll,
   onOpenRow,
+  markStrategic,
   loading,
   emptyText
 }) {
@@ -30,6 +32,8 @@ export default function LedgerTable({
   const body = useRef(null);
   // Ticking the whole page runs down the rows; a single tick answers at once.
   const [sweeping, setSweeping] = useState(false);
+  // The mark sits on the group's name, or on its code when the name column is hidden.
+  const markedColumn = markStrategic && ['group_name', 'group_code'].find((key) => columns.some((column) => column.key === key));
   const allTicked = rows.length > 0 && selectedIds.length === rows.length;
   useEffect(() => {
     if (!sweeping) return undefined;
@@ -144,7 +148,7 @@ export default function LedgerTable({
                 className={[column.money && 'num', column.clip && 'clip', column.key === 'group_name' && 'lead'].filter(Boolean).join(' ') || undefined}
                 title={column.clip ? row[column.key] || undefined : undefined}
               >
-                {cellContent(column, row)}
+                {cellContent(column, row, row.strategic && column.key === markedColumn)}
               </td>
             ))}
           </tr>

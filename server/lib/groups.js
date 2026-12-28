@@ -234,6 +234,22 @@ export function strategicCustomerSource(db) {
 }
 
 /**
+ * Marks the ledger rows whose group is a strategic customer, by the same rule as every other
+ * page. `listed` is false while the system knows of no strategic group at all.
+ */
+export function markStrategic(db, rows) {
+  const { sql } = strategicCustomerSource(db);
+  const codes = [...new Set(rows.map((row) => row.group_code).filter(Boolean))];
+  const found = new Set(codes.length === 0 ? [] : db.prepare(
+    `SELECT group_code FROM ${sql} WHERE group_code IN (${codes.map(() => '?').join(', ')})`
+  ).all(...codes).map((row) => row.group_code));
+  return {
+    rows: rows.map((row) => ({ ...row, strategic: found.has(row.group_code) })),
+    listed: found.size > 0 || Boolean(db.prepare(`SELECT 1 FROM ${sql} LIMIT 1`).get())
+  };
+}
+
+/**
  * 集团: every group on the full list together with every group the ledger has lines for. The
  * full list is replaced as a whole on each import. Where the list and the ledger name different
  * managers the ledger wins, and the difference is reported; a group with no lines keeps the

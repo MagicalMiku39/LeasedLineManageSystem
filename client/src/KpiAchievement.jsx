@@ -10,7 +10,7 @@ import { KpiCarryOver, KpiYearSettle, KpiYearSwitch } from './KpiYearEnd.jsx';
 import { confidenceName, confidenceOrder, forecastState, gapSteps, kpiManagerRows } from './kpiRows.js';
 import { dataFreshness } from './ledgerChanges.js';
 import { saveWorkbook } from './saveFile.js';
-import { defaultManagers } from './ledger/config.js';
+import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
 import { KpiTrendChart, PaceCompare, PolarityBar, SegmentBar, SegmentLegend } from './charts.jsx';
 import { beijingMonth, beijingTime, displayMoney, netClass, signedNumber } from './utils.js';
 
@@ -117,6 +117,7 @@ const listStates = [
 ];
 
 export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup, prefill }) {
+  const defaultManagers = useDefaultManagers();
   const [data, setData] = useState(null);
   // The year chosen on the page; null follows the calendar.
   const [chosenYear, setChosenYear] = useState(null);
@@ -185,7 +186,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
   }
   const forecasts = data?.forecasts || [];
   // What a finished year left open can no longer add to its result.
-  const managerRows = useMemo(() => kpiManagerRows(data?.managers || [], past ? [] : forecasts, scope), [data, past, forecasts, scope]);
+  const managerRows = useMemo(() => kpiManagerRows(data?.managers || [], past ? [] : forecasts, scope === 'defaults' ? defaultManagers : null), [data, past, forecasts, scope, defaultManagers]);
   const scopeTotal = useMemo(() => managerRows.reduce((sum, row) => ({
     added: sum.added + row.added,
     cancelled: sum.cancelled + row.cancelled,
@@ -221,9 +222,9 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
   // Only after the lookup for this exact code came back empty is the group treated as new.
   const unknownGroup = Boolean(code) && matches.keyword === code && !matched;
   const managerChoices = useMemo(
-    // The 18 first, then every other manager the ledger or the full group list names.
+    // The default managers first, then every other manager the ledger or the full group list names.
     () => [...new Set([...defaultManagers, ...(data?.managerNames || []).filter((name) => !defaultManagers.includes(name)).sort((a, b) => a.localeCompare(b, 'zh-CN'))])],
-    [data]
+    [data, defaultManagers]
   );
 
   useImperativeHandle(ref, () => ({
@@ -623,7 +624,7 @@ export default function KpiAchievement({ ref, kpiMode, refreshToken, onOpenGroup
         <div className="kpi-table-head">
           <h3>客户经理净增</h3>
           <div className="scope-actions" role="group" aria-label="客户经理范围">
-            <button type="button" aria-pressed={scope === 'defaults'} onClick={() => setScope('defaults')}>指定18位客户经理</button>
+            <button type="button" aria-pressed={scope === 'defaults'} onClick={() => setScope('defaults')}>{defaultManagersLabel(defaultManagers)}</button>
             <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>全部客户经理</button>
           </div>
         </div>

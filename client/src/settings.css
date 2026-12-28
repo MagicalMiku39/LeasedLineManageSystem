@@ -494,3 +494,144 @@
 .offsite-key .offsite-copy pre { font-size: 14px; }
 .offsite-key p { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
 .offsite-key .settings-actions { margin-top: 10px; }
+
+/* ---------- 显示设置 ---------- */
+.section-order {
+  position: relative;
+  margin: -8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.section-order li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  background: var(--surface);
+  font-size: 14px;
+  cursor: grab;
+  user-select: none;
+}
+
+.section-order.sorting li {
+  cursor: grabbing;
+  transition: transform .18s var(--ease-out);
+}
+
+.section-order li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* The row in hand lies above the others and follows the pointer without a delay. */
+.section-order.sorting li.dragging {
+  z-index: 1;
+  border-top-color: transparent;
+  border-radius: var(--radius-control);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .14);
+  transition: none;
+}
+
+.section-order .section-grip {
+  flex: none;
+  width: 32px;
+  height: 40px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #a1a1a8;
+  cursor: inherit;
+  touch-action: none;
+}
+
+.section-order li:hover .section-grip {
+  color: var(--ink);
+}
+
+.section-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.hidden-section .section-name {
+  color: var(--muted);
+}
+
+.section-order .kpi-mode-toggle {
+  margin: 0 0 0 10px;
+}
+
+.section-order .kpi-mode-toggle:has(input:disabled) {
+  cursor: default;
+  opacity: .5;
+}
+
+.manager-setting-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.manager-setting-tools .search-box {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.manager-setting-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 0 16px;
+  align-content: start;
+  max-height: 384px;
+  margin-top: 12px;
+  padding-block: 6px;
+  overflow-y: auto;
+  border-block: 1px solid var(--line);
+}
+
+.manager-setting-list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.manager-setting-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.manager-setting-list > .subtle {
+  grid-column: 1 / -1;
+  margin: 12px 0;
+}
+
+.settings-actions .settings-updated {
+  margin-right: auto;
+}
+
+/* The categories run on in one row, which scrolls when they do not all fit. */
+@media (max-width: 760px) {
+  .settings-nav {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .settings-nav button {
+    flex: none;
+    width: auto;
+  }
+}

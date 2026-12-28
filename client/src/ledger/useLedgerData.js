@@ -61,6 +61,7 @@ export function useLedger({ enabled, kpiMode, month, onUnauthorized }) {
     filters,
     rows,
     total,
+    strategicListed: resource.data?.strategicListed !== false,
     loading: resource.loading,
     error: resource.error,
     loaded: resource.data !== null,

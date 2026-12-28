@@ -1,7 +1,7 @@
 import React, { useEffect, useImperativeHandle, useState } from 'react';
 import { Ban, Copy, Link2, Mail } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
-import { defaultManagers } from './ledger/config.js';
+import { useDefaultManagers } from './preferences.js';
 import { beijingTime } from './utils.js';
 import { saveWorkbook } from './saveFile.js';
 
@@ -57,6 +57,7 @@ export default function ShareLinks({ ref, refreshToken }) {
     }
   }), [submissions]);
 
+  const defaultManagers = useDefaultManagers();
   const managers = data ? [...new Set([...defaultManagers.filter((name) => data.managers.includes(name)), ...data.managers])] : [];
   // While the fill port is on, links start with its public address.
   const linkBase = data?.linkBase || window.location.origin;
@@ -160,7 +161,7 @@ export default function ShareLinks({ ref, refreshToken }) {
             <fieldset className="share-batch" disabled={sending}>
               <legend>客户经理（每人一条专属链接，发到各自的邮箱）</legend>
               <div className="share-batch-tools">
-                <button type="button" onClick={() => pick(defaultManagers)}>选指定 18 位</button>
+                <button type="button" onClick={() => pick(defaultManagers)}>选指定 {defaultManagers.length} 位</button>
                 <button type="button" onClick={() => pick(managers)}>选全部有邮箱的</button>
                 <button type="button" onClick={() => pick([])}>清空</button>
                 <span className="operations-rule">已选 {chosen.length} 位</span>
