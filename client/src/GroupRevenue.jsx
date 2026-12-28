@@ -4,6 +4,7 @@ import './revenue.css';
 import { requestJson } from './api.js';
 import { GroupedBars } from './charts.jsx';
 import DateInput from './components/DateInput.jsx';
+import { useOpenGroupMark } from './components/openGroup.js';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
@@ -56,6 +57,7 @@ function Metrics({ data }) {
 }
 
 export function DataTable({ rows, columns, rowKey, initialSort, initialDirection = 'desc', empty = '暂无记录', pageSize = 30 }) {
+  const markOpen = useOpenGroupMark();
   const [sort, setSort] = useState({ key: initialSort || columns[0].key, direction: initialDirection });
   const [page, setPage] = useState(1);
   const sorted = useMemo(() => [...rows].sort((a, b) => {
@@ -74,7 +76,7 @@ export function DataTable({ rows, columns, rowKey, initialSort, initialDirection
         {column.sortable === false ? column.label : <button type="button" onClick={() => setSort({ key: column.key, direction: sort.key === column.key && sort.direction === 'desc' ? 'asc' : 'desc' })}>
           {column.label}{sort.key === column.key ? sort.direction === 'desc' ? <ArrowDown size={12} /> : <ArrowUp size={12} /> : <ArrowUpDown size={12} />}
         </button>}
-      </th>)}</tr></thead><tbody>{sorted.slice((current - 1) * pageSize, current * pageSize).map((row, index) => <tr key={typeof rowKey === 'function' ? rowKey(row) : row[rowKey] ?? index}>
+      </th>)}</tr></thead><tbody>{sorted.slice((current - 1) * pageSize, current * pageSize).map((row, index) => <tr key={typeof rowKey === 'function' ? rowKey(row) : row[rowKey] ?? index} aria-current={row.groupCode ? markOpen(row.groupCode) : undefined}>
         {columns.map((column) => <td key={column.key} className={column.numeric ? 'rev-number' : ''}>{column.render ? column.render(row) : row[column.key] ?? '—'}</td>)}
       </tr>)}{!sorted.length && <tr><td colSpan={columns.length} className="rev-empty-cell">{empty}</td></tr>}</tbody></table>
     </div>

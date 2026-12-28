@@ -1,32 +1,32 @@
 .workbench-page > .rev-section:first-child { margin-top: 0; }
-.workbench-meter { padding: 16px 0 4px; }
+.workbench-meter { padding: 16px 0 0; }
 .workbench-meter .meter-legend { margin-top: 8px; }
 
 .workbench-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; }
 
 .workbench-todos { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-.workbench-todo { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.workbench-todo { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
 .workbench-todo > div { display: grid; gap: 2px; }
 .workbench-todo > div > span { font-size: 14px; color: #242428; }
 .workbench-todo small { font-size: 12px; line-height: 1.5; color: #686872; }
 .workbench-todo > strong { min-width: 36px; text-align: right; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: #8a8a93; }
 .workbench-todo > strong.workbench-count-open { color: #242428; }
-.workbench-todo button, .workbench-footer button { gap: 4px; padding: 0 10px; }
+.workbench-todo button, .workbench-footer button { gap: 4px; padding: 0 12px; }
 
 .workbench-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); }
-.workbench-tile { display: grid; gap: 2px; padding: 12px 12px 11px 0; border-bottom: 1px solid var(--rule); }
+.workbench-tile { display: grid; gap: 2px; padding: 12px 12px 12px 0; border-bottom: 1px solid var(--rule); }
 .workbench-tile > span { font-size: 12px; color: #62626c; }
 .workbench-tile > strong { font-size: 20px; font-weight: 600; line-height: 1.2; }
 /* Seven tiles: the last one spans two cells so both the 4- and 2-column grids end flush. */
 .workbench-tile:last-child { grid-column: span 2; }
 
 .workbench-note { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: #62626c; }
-.workbench-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 14px; font-size: 13px; color: #3a3a40; }
+.workbench-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 16px; font-size: 13px; color: #3a3a40; }
 .workbench-footer .workbench-note { margin: 0; }
 
 .workbench-lines { display: grid; gap: 2px; font-size: 12px; line-height: 1.5; color: #3a3a40; }
 
-.workbench-empty { display: grid; justify-items: center; gap: 10px; padding: 32px 16px; border-top: 1px solid var(--line); color: #6e6e73; text-align: center; font-size: 13px; }
+.workbench-empty { display: grid; justify-items: center; gap: 8px; padding: 32px 16px; border-top: 1px solid var(--line); color: #6e6e73; text-align: center; font-size: 13px; }
 
 @media (max-width: 1100px) {
   .workbench-grid { grid-template-columns: minmax(0, 1fr); }
@@ -39,8 +39,8 @@
 }
 
 /* 月度经营报告 */
-.workbench-report { margin-bottom: 18px; }
-.workbench-report-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.workbench-report { margin-bottom: 24px; }
+.workbench-report-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .workbench-report-row .month-field { margin: 0; }
 .workbench-report-row button { display: inline-flex; align-items: center; gap: 6px; }
 .workbench-report-done { align-self: center; color: var(--muted); font-size: 13px; }

@@ -27,8 +27,11 @@
   --radius: 12px;
   --radius-sm: 8px;
   --shadow-float: 0 18px 48px rgba(0, 0, 0, .14);
-  --gutter: 28px;
-  --gap: 14px;
+  --gutter: 32px;
+  --gap: 16px;
+  /* Distances come from one scale: 2 4 6 8 12 16 20 24 32 40 48 64. 4 inside a label and its
+     value, 8 within a group, 16 between groups, 32 between the sections of a page. Type comes
+     from 12 13 14 16 20 24 28. */
   /* The redesigned pages: one radius for controls, and short moves that start at once. */
   --radius-control: 8px;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
@@ -84,7 +87,7 @@ body {
 
   /* Clear of the rounded corners of the panels it lies in. */
   ::-webkit-scrollbar-track:horizontal {
-    margin: 0 10px;
+    margin: 0 8px;
   }
 
   ::-webkit-scrollbar-thumb {
@@ -189,7 +192,7 @@ textarea:focus,
 select {
   width: 100%;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -203,8 +206,8 @@ select {
 
 label {
   display: grid;
-  gap: 5px;
-  margin-bottom: 10px;
+  gap: 4px;
+  margin-bottom: 12px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -213,7 +216,7 @@ label input,
 label textarea {
   display: block;
   width: 100%;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -226,11 +229,11 @@ label input {
 
 :where(.auth-page, .fill-page) label input {
   height: 40px;
-  font-size: 15px;
+  font-size: 16px;
 }
 
 label textarea {
-  padding-block: 7px;
+  padding-block: 8px;
   line-height: 1.6;
 }
 
@@ -355,7 +358,7 @@ input[type="radio"]:checked::before {
     display: inline-flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -367,7 +370,7 @@ input[type="radio"]:checked::before {
     flex: none;
     width: 7px;
     height: 7px;
-    margin: -3px 2px 0 auto;
+    margin: -4px 2px 0 auto;
     border: solid var(--muted);
     border-width: 0 1.5px 1.5px 0;
     transform: rotate(45deg);
@@ -375,7 +378,7 @@ input[type="radio"]:checked::before {
   }
 
   select:open::picker-icon {
-    margin-top: 3px;
+    margin-top: 4px;
     transform: rotate(225deg);
   }
 
@@ -384,7 +387,7 @@ input[type="radio"]:checked::before {
     max-width: min(420px, calc(100vw - 16px));
     max-height: min(360px, 60dvh);
     margin: 6px 0;
-    padding: 5px;
+    padding: 4px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
@@ -413,9 +416,9 @@ input[type="radio"]:checked::before {
   option {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 16px;
     min-height: 32px;
-    padding: 5px 10px;
+    padding: 4px 12px;
     border-radius: 7px;
     font-size: 13px;
     white-space: normal;
@@ -443,7 +446,7 @@ input[type="radio"]:checked::before {
     order: 1;
     width: 5px;
     height: 9px;
-    margin: -2px 3px 0 auto;
+    margin: -2px 4px 0 auto;
     border: solid var(--accent);
     border-width: 0 1.8px 1.8px 0;
     transform: rotate(45deg);
@@ -460,7 +463,7 @@ input[type="radio"]:checked::before {
 .date-field > input {
   width: 100%;
   height: 32px;
-  padding: 0 34px 0 10px;
+  padding: 0 32px 0 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -494,7 +497,7 @@ input[type="radio"]:checked::before {
   z-index: 60;
   width: 264px;
   margin: 0;
-  padding: 10px;
+  padding: 8px;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -622,6 +625,32 @@ input[type="radio"]:checked::before {
   }
 }
 
+/* Under a finger: fields and buttons 44px high, and 36px for the small ones inside a table row,
+   whose rows are higher than that. Words that only look like links keep their line. */
+@media (pointer: coarse) {
+  :is(main, .page-head, .drawer, .modal, .rev-import-panel, dialog) :is(button, select, .rev-upload, input:not([type="checkbox"], [type="radio"], [type="range"])):not(.rev-link, .group-link, .text-button, .operations-link, .sort-header, .section-grip, .icon-button, .rev-group-name, :is(.scope-actions, .rev-segment, .calendar, .panel-list, .segment-legend, .segment-bar, .sub-tabs, .settings-nav, .rev-breadcrumbs, .date-field, .search-box, .rev-search, .operations-search, .kpi-list-search, .contract-search, th) *) {
+    min-height: 44px;
+  }
+
+  :is(.search-box, .rev-search, .operations-search, .kpi-list-search, .contract-search, .multi-select, .multi-select > summary, .rev-picker summary, .date-field > input) {
+    height: auto;
+    min-height: 44px;
+  }
+
+  :is(.scope-actions, .rev-segment) button {
+    min-height: 40px;
+  }
+
+  .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  td :is(button, select):not(.rev-link, .group-link, .text-button, .operations-link) {
+    min-height: 36px;
+  }
+}
+
 /* Tables: shared defaults (the revenue and operations pages refine them). */
 table {
   width: 100%;
@@ -631,7 +660,7 @@ table {
 
 th,
 td {
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--rule);
   font-size: 13px;
   text-align: left;
@@ -639,12 +668,12 @@ td {
 }
 
 /* On a page the words of a table line up with everything above it. */
-main :is(.table-scroll, .operations-table-wrap, .rev-table-scroll) > table :is(th, td):first-child {
-  padding-left: 2px;
+:is(main, .panel-full) :is(.table-scroll, .operations-table-wrap, .rev-table-scroll) > table :is(th, td):first-child {
+  padding-left: 0;
 }
 
-main :is(.table-scroll, .operations-table-wrap, .rev-table-scroll) > table :is(th, td):last-child {
-  padding-right: 2px;
+:is(main, .panel-full) :is(.table-scroll, .operations-table-wrap, .rev-table-scroll) > table :is(th, td):last-child {
+  padding-right: 0;
 }
 
 th {
@@ -719,7 +748,7 @@ td,
   flex: none;
   align-items: center;
   min-height: 20px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: 5px;
   background: var(--accent-soft);
   color: var(--accent-ink);
@@ -780,7 +809,7 @@ body:has(.app) {
   justify-content: center;
   width: 52px;
   height: 52px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
   border-radius: 16px;
   background: var(--ink-strong);
   color: #fff;
@@ -788,19 +817,19 @@ body:has(.app) {
 
 .auth-panel h1 {
   margin: 0 0 8px;
-  font-size: 26px;
+  font-size: 28px;
   line-height: 1.15;
 }
 
 .auth-panel p {
-  margin: 0 0 22px;
+  margin: 0 0 24px;
   color: var(--muted);
   line-height: 1.65;
 }
 
 .auth-error {
   margin: 8px 0 12px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid rgba(217, 45, 32, .22);
   border-radius: var(--radius-sm);
   background: var(--red-soft);
@@ -816,7 +845,7 @@ body:has(.app) {
 /* The quieter second way in: switch between passkey and password, or skip adding a passkey. */
 .auth-link {
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
   border-color: transparent;
   background: transparent;
   color: var(--muted);
@@ -830,8 +859,8 @@ body:has(.app) {
 .setup-secret {
   display: grid;
   gap: 8px;
-  margin-top: 14px;
-  padding: 14px;
+  margin-top: 16px;
+  padding: 12px;
   border: 1px solid rgba(0, 113, 227, .18);
   border-radius: 16px;
   background: var(--accent-soft);
@@ -844,13 +873,13 @@ body:has(.app) {
 }
 
 .setup-secret strong {
-  padding: 9px 10px;
+  padding: 8px 12px;
   border: 1px solid rgba(0, 113, 227, .14);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--accent-ink);
   font-family: var(--mono);
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 1px;
   word-break: break-all;
 }
@@ -874,7 +903,7 @@ body:has(.app) {
 .app-title {
   margin: 0;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.3;
   font-weight: 600;
   white-space: nowrap;
@@ -932,16 +961,16 @@ body:has(.app) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 28px;
+  gap: 8px 32px;
   width: min(1760px, 100%);
   margin: 0 auto;
-  padding: 22px var(--gutter) 0;
+  padding: 24px var(--gutter) 0;
 }
 
 .page-head h2 {
   margin: 0;
   color: var(--ink);
-  font-size: 26px;
+  font-size: 28px;
   line-height: 34px;
   font-weight: 600;
 }
@@ -949,7 +978,7 @@ body:has(.app) {
 .sub-tabs {
   position: relative;
   display: flex;
-  gap: 22px;
+  gap: 24px;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1005,7 +1034,7 @@ body:has(.app) {
 .page-head-side .icon-button {
   width: 32px;
   min-width: 32px;
-  margin-left: -10px;
+  margin-left: -12px;
 }
 
 /* A choice of a few: the picked one lies on white. */
@@ -1023,7 +1052,7 @@ body:has(.app) {
 .scope-actions button,
 .rev-segment button {
   height: 28px;
-  padding: 0 11px;
+  padding: 0 12px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -1063,7 +1092,7 @@ body:has(.app) {
 /* Words without a frame; 导入 is the one filled button. */
 .header-actions button:not(.upload-button):not([role="menuitem"]) {
   height: 32px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-color: transparent;
   border-radius: var(--radius-control);
   background: transparent;
@@ -1145,10 +1174,10 @@ body:has(.app) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   height: 32px;
   margin: 0 6px 0 0;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 1px solid var(--accent);
   border-radius: var(--radius-control);
   font-size: 13px;
@@ -1181,17 +1210,17 @@ body:has(.app) {
 main {
   width: min(1760px, 100%);
   margin: 0 auto;
-  padding: 18px var(--gutter) 40px;
+  padding: 16px var(--gutter) 40px;
 }
 
 /* ---------- feedback ---------- */
 .notice-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: min(1760px, 100%);
   margin: 0 auto;
-  padding: 10px var(--gutter);
+  padding: 8px var(--gutter);
   border-bottom: 1px solid rgba(17, 132, 66, .2);
   background: #eef8f2;
   color: #0f6b38;
@@ -1245,8 +1274,8 @@ main {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 10px 0;
-  padding: 10px 12px;
+  margin: 12px 0;
+  padding: 8px 12px;
   border: 1px solid rgba(217, 45, 32, .22);
   border-radius: var(--radius-sm);
   background: var(--red-soft);
@@ -1263,7 +1292,7 @@ main {
 
 .text-button {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   border-color: transparent;
   background: transparent;
   color: var(--accent-ink);
@@ -1293,12 +1322,12 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .table-count {
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 
@@ -1323,8 +1352,8 @@ main {
 }
 
 .import-detail {
-  margin-top: 28px;
-  padding-top: 14px;
+  margin-top: 32px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
@@ -1332,12 +1361,12 @@ main {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 0 10px;
+  padding: 6px 0 8px;
 }
 
 .change-chips button {
   height: 30px;
-  padding: 0 11px;
+  padding: 0 12px;
   font-size: 13px;
 }
 
@@ -1354,7 +1383,7 @@ main {
 
 .change-empty {
   margin: 0;
-  padding: 18px 0;
+  padding: 16px 0;
   color: var(--muted);
   font-size: 13px;
 }
@@ -1399,7 +1428,7 @@ main {
   display: flex;
   align-items: center;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 12px;
   overflow: hidden;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
@@ -1426,7 +1455,7 @@ main {
   flex: none;
   width: 7px;
   height: 7px;
-  margin: -3px 2px 0 auto;
+  margin: -4px 2px 0 auto;
   border: solid var(--muted);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
@@ -1435,7 +1464,7 @@ main {
 
 .multi-select[open] summary::after,
 .rev-picker[open] summary::after {
-  margin-top: 3px;
+  margin-top: 4px;
   transform: rotate(225deg);
 }
 
@@ -1443,8 +1472,8 @@ main {
 .rev-picker summary .count-badge {
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
-  font-size: 11px;
+  padding: 0 6px;
+  font-size: 12px;
 }
 
 .multi-select-menu,
@@ -1509,7 +1538,7 @@ main {
   justify-content: space-between;
   gap: 8px;
   margin: -8px -8px 6px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -1518,7 +1547,7 @@ main {
 
 .multi-select-actions button {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   font-size: 12px;
 }
 
@@ -1565,7 +1594,7 @@ main {
   gap: 2px;
   width: 100%;
   height: auto;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -1602,7 +1631,7 @@ main {
 .month-field {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
   white-space: nowrap;
 }
@@ -1616,7 +1645,7 @@ main {
   min-width: 132px;
   height: 32px;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -1626,7 +1655,7 @@ main {
 .select-field {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
   white-space: nowrap;
 }
@@ -1659,7 +1688,7 @@ main {
 }
 
 .ledger-overview {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .stat-strip {
@@ -1674,10 +1703,10 @@ main {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-start;
-  gap: 3px;
+  gap: 4px;
   height: auto;
   min-height: 90px;
-  padding: 13px 12px 11px 0;
+  padding: 12px 12px 12px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1714,7 +1743,7 @@ main {
 
 .stat-period span + span::before {
   content: "·";
-  margin: 0 5px;
+  margin: 0 6px;
 }
 
 .stat-period b {
@@ -1776,7 +1805,7 @@ button.stat-cell:focus-visible {
 
 .toolbar > button,
 .toolbar .table-actions button {
-  padding: 0 10px;
+  padding: 0 12px;
   border-color: transparent;
   background: transparent;
 }
@@ -1824,7 +1853,7 @@ button.stat-cell:focus-visible {
   max-width: 400px;
   height: 32px;
   margin: 0;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: var(--field);
@@ -1881,9 +1910,9 @@ button.stat-cell:focus-visible {
 .advanced-filters {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px 14px;
-  margin-bottom: 10px;
-  padding: 12px 14px 14px;
+  gap: 12px 16px;
+  margin-bottom: 12px;
+  padding: 12px 16px 12px;
   border-radius: 12px;
   background: #f7f7f9;
   animation: drop-in var(--t-pop) var(--ease-out);
@@ -1971,7 +2000,7 @@ button.stat-cell:focus-visible {
   padding: 0 6px;
   border-radius: 5px;
   background: var(--accent-soft);
-  font-size: 11px;
+  font-size: 12px;
   font-style: normal;
   line-height: 18px;
 }
@@ -1988,7 +2017,7 @@ button.stat-cell:focus-visible {
 .status-dot {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .status-dot::before {
@@ -2109,8 +2138,8 @@ th.column-drop-after {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 9px 0 11px;
+  gap: 8px;
+  padding: 8px 0 12px;
   border-top: 1px solid var(--line);
 }
 
@@ -2135,8 +2164,8 @@ th.column-drop-after {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
-  margin-bottom: 10px;
+  gap: 8px 16px;
+  margin-bottom: 12px;
 }
 
 .manager-controls .multi-select {
@@ -2160,7 +2189,7 @@ th.column-drop-after {
 .manager-net-cell {
   display: grid;
   justify-items: end;
-  gap: 3px;
+  gap: 4px;
 }
 
 .manager-net-cell strong {
@@ -2176,7 +2205,7 @@ th.column-drop-after {
 
 .manager-detail-cell {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -2251,7 +2280,7 @@ th.column-drop-after {
 
 .chart-tick {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2292,7 +2321,7 @@ th.column-drop-after {
   display: grid;
   gap: 2px;
   min-width: 160px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
@@ -2312,7 +2341,7 @@ th.column-drop-after {
 }
 
 .chart-table {
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 13px;
 }
 
@@ -2429,6 +2458,12 @@ button.segment {
   gap: 6px;
 }
 
+/* Their padding reaches out to the left, so the first one starts under the bar's edge. */
+.segment-legend:has(> button) {
+  column-gap: 4px;
+  margin-left: -7px;
+}
+
 .segment-legend > button {
   height: auto;
   padding: 2px 6px;
@@ -2512,7 +2547,7 @@ button.segment {
 .pace-value small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -2596,10 +2631,11 @@ button.segment {
   container-type: inline-size;
 }
 
-/* Twelve months stay side by side on a laptop. */
-@container (max-width: 1320px) {
-  .grouped-columns {
+/* Twelve months stay side by side on a laptop; only here the type goes below the scale. */
+@container (max-width: 1360px) {
+  .grouped-scroll > .grouped-columns {
     gap: 4px;
+    width: 100%;
   }
 
   .grouped-columns > .grouped-column {
@@ -2607,7 +2643,8 @@ button.segment {
   }
 
   .grouped-column .grouped-values,
-  .grouped-column .grouped-label {
+  .grouped-column .grouped-label,
+  .grouped-column .grouped-label * {
     font-size: 11px;
   }
 }
@@ -2691,7 +2728,7 @@ button.segment {
 .grouped-label small {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* ---------- manager's added and cancelled lines ---------- */
@@ -2705,7 +2742,7 @@ button.segment {
 
 .manager-lines {
   margin-top: 24px;
-  padding-top: 18px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -2714,7 +2751,7 @@ button.segment {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 8px 16px;
 }
 
 .manager-lines-head h3 {
@@ -2723,13 +2760,13 @@ button.segment {
 }
 
 .manager-lines-sum {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   color: var(--muted);
   font-size: 13px;
 }
 
 .manager-lines h4 {
-  margin: 18px 0 8px;
+  margin: 16px 0 8px;
   font-size: 14px;
 }
 
@@ -2744,7 +2781,7 @@ button.segment {
   display: block;
   margin-top: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 
@@ -2767,14 +2804,14 @@ button.segment {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 14px;
-  padding: 20px 22px;
+  gap: 16px;
+  padding: 20px 24px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
 
 .drawer-header p {
-  margin: 0 0 5px;
+  margin: 0 0 6px;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -2782,7 +2819,7 @@ button.segment {
 
 .drawer-header h2 {
   margin: 0;
-  font-size: 19px;
+  font-size: 20px;
   line-height: 1.35;
 }
 
@@ -2827,7 +2864,7 @@ button.segment {
   flex: 1;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 18px 48px 40px;
+  padding: 16px 48px 40px;
 }
 
 .group-panel.expanded .drawer-header {
@@ -2845,7 +2882,7 @@ button.segment {
   width: 29px;
   height: auto;
   margin-top: -44px;
-  padding: 14px 0;
+  padding: 12px 0;
   border: 1px solid var(--line);
   border-right: 0;
   border-radius: 10px 0 0 10px;
@@ -2888,8 +2925,8 @@ button.segment {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 16px;
-  margin-bottom: 14px;
+  gap: 8px 16px;
+  margin-bottom: 16px;
 }
 
 .panel-export {
@@ -2960,7 +2997,7 @@ button.segment {
 .panel-figures {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 16px;
+  gap: 16px 16px;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -2972,7 +3009,7 @@ button.segment {
 
 .panel-figures dd {
   margin: 2px 0 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -3069,11 +3106,11 @@ button.segment {
 .drawer-body {
   flex: 1;
   overflow: auto;
-  padding: 4px 22px 18px;
+  padding: 4px 24px 16px;
 }
 
 .drawer-body section {
-  padding: 18px 0;
+  padding: 16px 0;
 }
 
 .drawer-body section + section {
@@ -3089,7 +3126,7 @@ button.segment {
 .readonly-grid {
   display: grid;
   grid-template-columns: 96px 1fr;
-  gap: 9px 12px;
+  gap: 8px 12px;
   font-size: 13px;
 }
 
@@ -3108,7 +3145,7 @@ button.segment {
 }
 
 .drawer-note {
-  margin: -6px 0 10px;
+  margin: -6px 0 12px;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
@@ -3116,11 +3153,11 @@ button.segment {
 
 .log-list {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .log-item {
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-sm);
   background: #f7f7f9;
 }
@@ -3161,7 +3198,7 @@ button.segment {
 }
 
 .empty-small {
-  padding: 14px;
+  padding: 12px;
   border: 1px dashed var(--control);
   border-radius: var(--radius-sm);
   color: var(--muted);
@@ -3174,8 +3211,8 @@ button.segment {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 22px;
+  gap: 8px;
+  padding: 12px 24px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -3211,8 +3248,8 @@ button.segment {
 .modal-body {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 14px;
-  padding: 18px 22px;
+  gap: 8px 16px;
+  padding: 16px 24px;
   overflow: auto;
 }
 
@@ -3291,8 +3328,8 @@ button.segment {
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 16px;
+  gap: 8px;
+  padding: 8px 16px;
   border-radius: var(--radius-control);
   background: var(--ink-strong);
   color: #fff;
@@ -3310,9 +3347,9 @@ button.segment {
   left: 50%;
   z-index: 39;
   display: grid;
-  gap: 9px;
+  gap: 8px;
   width: min(420px, calc(100vw - 32px));
-  padding: 14px 16px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -3474,6 +3511,17 @@ button.segment {
 
 /* ---------- responsive ---------- */
 @media (max-width: 1280px) {
+  /* The ledger's filters and tools share one row down to 1200px. */
+  .toolbar {
+    column-gap: 6px;
+  }
+
+  .toolbar > button,
+  .toolbar .table-actions button,
+  .toolbar .multi-select summary {
+    padding-inline: 8px;
+  }
+
   .manager-table th,
   .manager-table td {
     padding-inline: 8px;
@@ -3560,7 +3608,7 @@ button.segment {
 
   .page-head {
     gap: 8px;
-    padding-top: 14px;
+    padding-top: 12px;
   }
 
   .page-head h2 {
@@ -3594,7 +3642,7 @@ button.segment {
   .view-tabs button {
     flex: 1 0 auto;
     justify-content: center;
-    padding: 0 10px;
+    padding: 0 12px;
   }
 }
 
@@ -3642,7 +3690,7 @@ button.segment {
 
   .stat-cell {
     min-height: 0;
-    padding: 10px 8px 9px 0;
+    padding: 8px 8px 8px 0;
   }
 
   .stat-period {
@@ -3666,7 +3714,7 @@ button.segment {
   }
 
   .stat-cell > strong {
-    font-size: 21px;
+    font-size: 20px;
   }
 
   .toolbar .search-box {
@@ -3680,8 +3728,8 @@ button.segment {
 
   .advanced-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-    padding: 10px;
+    gap: 8px;
+    padding: 8px;
   }
 
   .modal-body {

@@ -4,6 +4,7 @@ import './app.css';
 import { jsonBody, requestJson } from './api.js';
 import AppHeader, { menuOf } from './components/AppHeader.jsx';
 import DateInput from './components/DateInput.jsx';
+import { OpenGroupContext } from './components/openGroup.js';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import { AuthStatusView, LoginView, SetupView } from './components/AuthViews.jsx';
@@ -514,6 +515,7 @@ function App() {
 
   return (
     <PreferencesContext.Provider value={preferences}>
+    <OpenGroupContext.Provider value={groupPanel?.groupCode ?? null}>
     <div className={`app${activeView === 'ledger' ? ' app-fill' : ''}`}>
       <AppHeader
         activeView={activeView}
@@ -555,6 +557,7 @@ function App() {
         </PageFrame>
       ) : renderView()}
 
+      <OpenGroupContext.Provider value={null}>
       <GroupPanel
         target={groupPanel}
         onTop={topPanel === 'group'}
@@ -565,6 +568,7 @@ function App() {
         onOpenLine={openDetail}
         onRevenueChanged={() => setRevenueRevision((value) => value + 1)}
       />
+      </OpenGroupContext.Provider>
 
       <DetailDrawer
         record={selected}
@@ -598,6 +602,7 @@ function App() {
       <ProgressCard />
       <Toast toast={toast} />
     </div>
+    </OpenGroupContext.Provider>
     </PreferencesContext.Provider>
   );
 }

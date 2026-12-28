@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { Loader, Metric, Notice } from './GroupRevenue.jsx';
+import { useOpenGroupMark } from './components/openGroup.js';
 import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
 import { money } from './utils.js';
 
@@ -78,6 +79,7 @@ function FollowCell({ row, onSaved }) {
  */
 export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQuery, Badges }) {
   const defaultManagers = useDefaultManagers();
+  const markOpen = useOpenGroupMark();
   const [revision, setRevision] = useState(0);
   const [type, setType] = useState('never');
   const [view, setView] = useState('groups');
@@ -211,13 +213,12 @@ export default function Prospects({ kpiMode, stamp, onOpenGroup, onForecast, onQ
               </thead>
               <tbody>
                 {data.rows.map((row) => (
-                  <tr key={row.groupCode}>
+                  <tr key={row.groupCode} aria-current={markOpen(row.groupCode)}>
                     <td>
                       <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onOpenGroup(row.groupCode)}>
-                        <strong>{row.groupName || '未填写集团名称'}</strong>
+                        <strong>{row.groupName || '未填写集团名称'}<span className="group-badges"><Badges group={row} /></span></strong>
                         <small>{row.groupCode}</small>
                       </button>
-                      <span className="group-badges"><Badges group={row} /></span>
                     </td>
                     <td>{row.managerName || '—'}</td>
                     <td>{row.level || '—'}</td>

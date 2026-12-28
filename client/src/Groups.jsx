@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, FileSpreadsheet, RefreshCw, Search, Upload, 
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { GroupBadges } from './GroupProfile.jsx';
 import { Loader, Metric, Notice } from './GroupRevenue.jsx';
+import { useOpenGroupMark } from './components/openGroup.js';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import Prospects from './Prospects.jsx';
@@ -135,6 +136,7 @@ function ImportPanel({ onDone, onClose }) {
  * A click on one opens the group panel.
  */
 export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onForecast }) {
+  const markOpen = useOpenGroupMark();
   const [revision, setRevision] = useState(0);
   // 全部集团, or the prospect list: groups with no line in service.
   const [tab, setTab] = useState('all');
@@ -249,13 +251,12 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onFore
                 <thead><tr><th>集团</th><th>客户经理</th><th>级别</th><th className="rev-number">专线 ARPU</th><th className="rev-number">在用专线</th><th className="rev-number">已销户专线</th><th className="rev-number">台账专线合计</th></tr></thead>
                 <tbody>
                   {data.rows.map((row) => (
-                    <tr key={row.groupCode}>
+                    <tr key={row.groupCode} aria-current={markOpen(row.groupCode)}>
                       <td>
                         <button className="rev-link rev-cell-stack rev-group-name" onClick={() => onOpenGroup(row.groupCode)}>
-                          <strong>{row.groupName || '未填写集团名称'}</strong>
+                          <strong>{row.groupName || '未填写集团名称'}<span className="group-badges"><GroupBadges group={row} /></span></strong>
                           <small>{row.groupCode}</small>
                         </button>
-                        <span className="group-badges"><GroupBadges group={row} /></span>
                       </td>
                       <td>{row.managerName || '—'}{row.managerMismatch && <small className="group-sub">清单：{row.directoryManager}</small>}</td>
                       <td>{row.level || '—'}</td>

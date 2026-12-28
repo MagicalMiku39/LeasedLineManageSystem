@@ -1,4 +1,5 @@
 .settings-layout {
+  margin-top: 8px;
   display: grid;
   grid-template-columns: 196px minmax(0, 1fr);
   gap: 40px;
@@ -7,18 +8,19 @@
 
 .settings-nav {
   position: sticky;
-  top: 76px;
+  top: 80px;
   display: grid;
   gap: 2px;
+  margin: -4px 0 0 -12px;
 }
 
 .settings-nav button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
   height: 34px;
-  padding: 0 10px;
+  padding: 0 12px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -42,7 +44,7 @@
 }
 
 .settings-content-heading {
-  padding-bottom: 20px;
+  padding-bottom: 24px;
 }
 
 .settings-content-heading h3 {
@@ -81,7 +83,7 @@
 }
 
 .settings-label ol {
-  padding-left: 18px;
+  padding-left: 16px;
 }
 
 .settings-panel {
@@ -99,11 +101,11 @@
 
 /* A table inside a card or a dialog keeps its words clear of the edge. */
 .settings-page :is(.settings-panel, .settings-restore-scroll) :is(th, td):first-child {
-  padding-left: 14px;
+  padding-left: 16px;
 }
 
 .settings-page :is(.settings-panel, .settings-restore-scroll) :is(th, td):last-child {
-  padding-right: 14px;
+  padding-right: 16px;
 }
 
 .settings-panel .subtle {
@@ -177,7 +179,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 8px;
   margin-top: 16px;
 }
 
@@ -271,8 +273,8 @@
 .settings-dialog .settings-scope-option {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -315,14 +317,14 @@
 }
 
 .settings-dialog .settings-restore-same {
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   font-size: 12px;
   line-height: 1.6;
 }
 
 .settings-restore-notes {
   margin: 12px 0 16px;
-  padding-left: 18px;
+  padding-left: 16px;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.6;
@@ -335,7 +337,7 @@
   justify-content: space-between;
   gap: 8px 12px;
   margin-bottom: 16px;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -354,7 +356,7 @@
 
 .settings-row-actions button {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 12px;
   font-size: 12px;
 }
 
@@ -366,7 +368,7 @@
 .settings-dialog {
   display: block;
   width: min(480px, 100%);
-  padding: 22px;
+  padding: 24px;
   overflow: auto;
 }
 
@@ -415,6 +417,7 @@
 
   .settings-nav {
     position: static;
+    margin: 0;
     display: flex;
     gap: 4px;
     overflow-x: auto;
@@ -425,7 +428,7 @@
   .settings-nav button {
     flex: none;
     height: 34px;
-    padding: 0 10px;
+    padding: 0 12px;
     font-size: 13px;
   }
 }
@@ -460,8 +463,8 @@
 /* Three actions per backup: the note column gives up width so the row still fits its card. */
 .settings-backup-scroll .settings-table th,
 .settings-backup-scroll .settings-table td {
-  padding-left: 9px;
-  padding-right: 9px;
+  padding-left: 8px;
+  padding-right: 8px;
 }
 
 .settings-backup-scroll .settings-wrap-cell {
@@ -480,20 +483,20 @@
 /* ---------- 异地备份 ---------- */
 .offsite-facts { grid-template-columns: 84px minmax(0, 1fr); }
 .offsite-step { margin-top: 16px; }
-.offsite-step > p { margin: 0 0 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.offsite-step > p { margin: 0 0 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .offsite-copy { border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.offsite-copy > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.offsite-copy > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 12px; border-bottom: 1px solid var(--rule); font-size: 13px; }
 .offsite-copy > div > span:first-child { flex: 1; min-width: 0; font-weight: 500; }
 .offsite-copy > div .subtle { margin: 0; }
-.offsite-copy button { height: 28px; padding: 0 10px; font-size: 12px; }
-.offsite-copy pre { margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.offsite-copy button { height: 28px; padding: 0 12px; font-size: 12px; }
+.offsite-copy pre { margin: 0; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 .offsite-check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 13px; }
 .offsite-check input { flex: none; width: 16px; height: 16px; margin: 0; }
-.offsite-key { margin-bottom: 16px; padding: 14px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.offsite-key { margin-bottom: 16px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
 .offsite-key .offsite-copy { background: var(--surface); }
 .offsite-key .offsite-copy pre { font-size: 14px; }
-.offsite-key p { margin: 10px 0 0; font-size: 13px; line-height: 1.6; }
-.offsite-key .settings-actions { margin-top: 10px; }
+.offsite-key p { margin: 12px 0 0; font-size: 13px; line-height: 1.6; }
+.offsite-key .settings-actions { margin-top: 12px; }
 
 /* ---------- 显示设置 ---------- */
 .section-order {
@@ -559,7 +562,7 @@
 }
 
 .section-order .kpi-mode-toggle {
-  margin: 0 0 0 10px;
+  margin: 0 0 0 8px;
 }
 
 .section-order .kpi-mode-toggle:has(input:disabled) {
@@ -571,7 +574,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .manager-setting-tools .search-box {
@@ -594,7 +597,7 @@
 .manager-setting-list label {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
   margin: 0;
   color: var(--ink);
