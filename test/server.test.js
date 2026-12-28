@@ -355,6 +355,9 @@ test('display settings are shared, checked, and fall back when unset', async () 
   assert.equal((await put('defaultManagers', ['甲|乙'])).status, 400);
   assert.equal((await put('constructor', [])).status, 404);
   assert.deepEqual((await (await put('defaultManagers', [' 甲 ', '乙', '甲', ''])).json()).defaultManagers, ['甲', '乙']);
+  // They come with the sign-in state, and only to someone who is signed in.
+  assert.deepEqual((await (await request('/api/auth/status')).json()).preferences.defaultManagers, ['甲', '乙']);
+  assert.equal((await (await fetch(`${baseUrl}/api/auth/status`)).json()).preferences, undefined);
   // A refused value leaves the saved one alone, and each setting is kept apart.
   assert.deepEqual((({ operationsSections, defaultManagers }) => ({ operationsSections, defaultManagers }))(await (await request(path)).json()), { operationsSections: sections, defaultManagers: ['甲', '乙'] });
 
@@ -367,6 +370,26 @@ test('display settings are shared, checked, and fall back when unset', async () 
   await put('operationsSections', null);
   assert.equal((await (await put('defaultManagers', null)).json()).defaultManagers, null);
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM app_preference').get().c, 0);
+});
+
+test('kept figures follow every change, also one written over another connection', async () => {
+  const read = async (path) => (await request(path)).json();
+  const seen = async () => {
+    const [stats, options, groups] = [await read('/api/stats?month=2026-01&kpiMode=0'), await read('/api/options'), await read('/api/groups?kpiMode=0&search=KEPT')];
+    return [stats.total, options.regions.includes('缓存区'), groups.total, groups.rows[0]?.activeLines ?? null];
+  };
+  const [total] = await seen();
+  assert.deepEqual(await seen(), [total, false, 0, null]);
+  const insert = "INSERT INTO leased_line (group_code, group_name, group_product_code, product_status_name, region_name, updated_at) VALUES ('KEPT1', 'KEPT', ?, '正常在用', '缓存区', '2026-01-01')";
+  db.prepare(insert).run('KEPT-1');
+  assert.deepEqual(await seen(), [total + 1, true, 1, 1]);
+  // An import writes from its own thread, over its own connection.
+  const other = new DatabaseSync(process.env.LEDGER_DB_PATH);
+  other.prepare(insert).run('KEPT-2');
+  other.close();
+  assert.deepEqual(await seen(), [total + 2, true, 1, 2]);
+  db.exec("DELETE FROM leased_line WHERE group_code = 'KEPT1'");
+  assert.deepEqual(await seen(), [total, false, 0, null]);
 });
 
 test('protected ledger APIs cover list, edit, batch, stats, performance and export', async () => {

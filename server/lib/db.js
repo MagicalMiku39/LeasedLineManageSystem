@@ -16,6 +16,9 @@ db.exec('PRAGMA journal_mode = WAL;');
 // An import writes over a connection of its own (import-worker.js): wait for it rather than fail.
 db.exec('PRAGMA busy_timeout = 60000;');
 db.exec('PRAGMA foreign_keys = ON;');
+// SQLite keeps 2 MB of the file in memory unless told otherwise; a ledger is a hundred, so every
+// count read it from the disk again. 32 MB holds what the pages keep asking for.
+db.exec('PRAGMA cache_size = -32768;');
 db.exec(schemaSql);
 // Hand-kept IP addresses, added after the table was first made.
 const lineColumns = new Set(db.prepare("SELECT name FROM pragma_table_info('leased_line')").all().map((row) => row.name));

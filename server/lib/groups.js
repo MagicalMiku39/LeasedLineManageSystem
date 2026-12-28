@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import multer from 'multer';
 import XLSX from './xlsx.js';
+import { createDataVersion } from './data-version.js';
 import { billableStatuses, cancelledStatuses } from './ledger-rules.js';
 import { stoppedDays, warningLevel } from './warnings.js';
 
@@ -274,7 +275,23 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
     return db.prepare('SELECT file_name, sheet_name, row_count, key_rows, data_month, imported_by, imported_at FROM group_directory_import ORDER BY id DESC LIMIT 1').get() ?? null;
   }
 
-  // One row per group; takes the in-service and cancelled statuses as its parameters.
+  // One row per group, in a temporary table that is made again only once the data has changed: the
+  // list, its totals, the prospects and a single profile all read the same rows.
+  const version = createDataVersion(db);
+  const built = {};
+  function groupTable(query) {
+    const source = leasedLineSource(query);
+    const name = source === 'leased_line' ? 'group_summary_all' : 'group_summary_kpi';
+    if (built[name] !== version()) {
+      db.exec(`DROP TABLE IF EXISTS temp.${name}`);
+      db.prepare(`CREATE TEMP TABLE ${name} AS ${unified(source)} SELECT * FROM unified`).run(...statusParams);
+      db.exec(`CREATE INDEX temp.${name}_code ON ${name}(groupCode)`);
+      built[name] = version();
+    }
+    return `temp.${name}`;
+  }
+
+  // Takes the in-service and cancelled statuses as its parameters.
   function unified(source) {
     const strategic = strategicCustomerSource(db);
     const strategicTest = strategic.from === 'strategic'
@@ -349,15 +366,14 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
   const order = 'ORDER BY activeLines DESC, totalLines DESC, listed DESC, groupCode ASC';
 
   router.get('/', (req, res) => {
-    const source = leasedLineSource(req.query);
-    const cte = unified(source);
+    const groups = groupTable(req.query);
     const narrowed = filters(req.query);
     const pageSize = pageSizes.includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : pageSizes[0];
     const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
-    const total = db.prepare(`${cte} SELECT COUNT(*) AS count FROM unified ${narrowed.sql}`).get(...statusParams, ...narrowed.params).count;
-    const rows = db.prepare(`${cte} SELECT * FROM unified ${narrowed.sql} ${order} LIMIT ? OFFSET ?`)
-      .all(...statusParams, ...narrowed.params, pageSize, (page - 1) * pageSize).map(view);
-    const summary = db.prepare(`${cte} SELECT COUNT(*) AS total, COALESCE(SUM(listed), 0) AS listed,
+    const total = db.prepare(`SELECT COUNT(*) AS count FROM ${groups} ${narrowed.sql}`).get(...narrowed.params).count;
+    const rows = db.prepare(`SELECT * FROM ${groups} ${narrowed.sql} ${order} LIMIT ? OFFSET ?`)
+      .all(...narrowed.params, pageSize, (page - 1) * pageSize).map(view);
+    const summary = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(listed), 0) AS listed,
         COALESCE(SUM(CASE WHEN activeLines > 0 THEN 1 ELSE 0 END), 0) AS withActive,
         COALESCE(SUM(CASE WHEN activeLines = 0 AND inLedger = 1 THEN 1 ELSE 0 END), 0) AS inactive,
         COALESCE(SUM(CASE WHEN inLedger = 0 THEN 1 ELSE 0 END), 0) AS noLines,
@@ -365,7 +381,7 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
         COALESCE(SUM(managerMismatch), 0) AS mismatch,
         COALESCE(SUM(strategic), 0) AS strategic,
         COALESCE(SUM(CASE WHEN keyCategory IS NOT NULL THEN 1 ELSE 0 END), 0) AS keyCustomers
-      FROM unified`).get(...statusParams);
+      FROM ${groups}`).get();
     res.json({ list: lastImport(), strategicFrom: strategicCustomerSource(db).from, summary, total, page, pageSize, ...withArpu(rows, req.query) });
   });
 
@@ -407,30 +423,30 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
   };
 
   router.get('/prospects', (req, res) => {
-    const cte = unified(leasedLineSource(req.query));
+    const groups = groupTable(req.query);
     const narrowed = prospectFilters(req.query);
     const order = prospectOrders[req.query.sort] || prospectOrders.priority;
     const pageSize = pageSizes.includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : pageSizes[0];
     const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
-    const total = db.prepare(`${cte} SELECT COUNT(*) AS count FROM unified ${narrowed.sql}`).get(...statusParams, ...narrowed.params).count;
-    const rows = db.prepare(`${cte} SELECT * FROM unified ${narrowed.sql} ORDER BY ${order} LIMIT ? OFFSET ?`)
-      .all(...statusParams, ...narrowed.params, pageSize, (page - 1) * pageSize).map(view);
+    const total = db.prepare(`SELECT COUNT(*) AS count FROM ${groups} ${narrowed.sql}`).get(...narrowed.params).count;
+    const rows = db.prepare(`SELECT * FROM ${groups} ${narrowed.sql} ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...narrowed.params, pageSize, (page - 1) * pageSize).map(view);
     const sum = (test) => `COALESCE(SUM(CASE WHEN ${test} THEN 1 ELSE 0 END), 0)`;
     const never = prospectTypes.never;
     const counts = `${sum(never)} AS never, ${sum(prospectTypes.lost)} AS lost,
         ${sum(`${never} AND strategic = 1`)} AS neverStrategic, ${sum(`${never} AND keyCategory IS NOT NULL`)} AS neverKey, ${sum(`${never} AND level = 'A'`)} AS neverA`;
-    const summary = db.prepare(`${cte} SELECT ${counts} FROM unified WHERE ${notExcluded}`).get(...statusParams);
-    const managers = db.prepare(`${cte} SELECT COALESCE(NULLIF(managerName, ''), '未填写') AS name, ${counts} FROM unified
+    const summary = db.prepare(`SELECT ${counts} FROM ${groups} WHERE ${notExcluded}`).get();
+    const managers = db.prepare(`SELECT COALESCE(NULLIF(managerName, ''), '未填写') AS name, ${counts} FROM ${groups}
         WHERE ${notExcluded} AND ((${never}) OR (${prospectTypes.lost})) GROUP BY name
-        ORDER BY neverStrategic + neverKey DESC, neverA DESC, never DESC, name ASC`).all(...statusParams);
+        ORDER BY neverStrategic + neverKey DESC, neverA DESC, never DESC, name ASC`).all();
     res.json({ list: lastImport(), summary, managers, total, page, pageSize, rows });
   });
 
   router.get('/prospects/export', (req, res) => {
     const narrowed = prospectFilters(req.query);
     const order = prospectOrders[req.query.sort] || prospectOrders.priority;
-    const rows = db.prepare(`${unified(leasedLineSource(req.query))} SELECT * FROM unified ${narrowed.sql} ORDER BY ${order}`)
-      .all(...statusParams, ...narrowed.params).map(view);
+    const rows = db.prepare(`SELECT * FROM ${groupTable(req.query)} ${narrowed.sql} ORDER BY ${order}`)
+      .all(...narrowed.params).map(view);
     const followLabels = { contacted: '已联系', paused: '暂不跟进', excluded: '已排除' };
     const sheet = XLSX.utils.json_to_sheet(rows.map((row) => ({
       集团编码: row.groupCode,
@@ -481,8 +497,8 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
 
   router.get('/export', (req, res) => {
     const narrowed = filters(req.query);
-    const rows = db.prepare(`${unified(leasedLineSource(req.query))} SELECT * FROM unified ${narrowed.sql} ${order}`)
-      .all(...statusParams, ...narrowed.params).map(view);
+    const rows = db.prepare(`SELECT * FROM ${groupTable(req.query)} ${narrowed.sql} ${order}`)
+      .all(...narrowed.params).map(view);
     const sheet = XLSX.utils.json_to_sheet(rows.map((row) => ({
       集团编码: row.groupCode,
       集团名称: row.groupName,
@@ -614,7 +630,7 @@ export function createGroupsRouter({ db, leasedLineSource, currentUser, normaliz
   router.get('/:code', (req, res) => {
     const code = String(req.params.code);
     const source = leasedLineSource(req.query);
-    const row = db.prepare(`${unified(source)} SELECT * FROM unified WHERE groupCode = ?`).get(...statusParams, code);
+    const row = db.prepare(`SELECT * FROM ${groupTable(req.query)} WHERE groupCode = ?`).get(code);
     if (!row) return res.status(404).json({ error: '没有这个集团：它既不在全量集团清单中，台账里也没有它的专线' });
     const listed = db.prepare('SELECT * FROM group_directory WHERE group_code = ?').get(code) ?? null;
     const lines = db.prepare(

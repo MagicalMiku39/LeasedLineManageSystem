@@ -47,6 +47,7 @@ export function createPreferencesRouter({ db, currentUser }) {
   }
 
   const router = Router();
+  router.read = read;
   router.get('/', (req, res) => res.json(read()));
 
   // Everyone the ledger or the full group list names, with the lines they have in service.

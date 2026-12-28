@@ -70,8 +70,9 @@ function App() {
   const [securityAlert, setSecurityAlert] = useState(null);
   // Said on every page when copies to the other server have stopped arriving.
   const [offsiteAlert, setOffsiteAlert] = useState('');
-  // 显示设置, read once after signing in; the pages wait for it, as it decides what they show.
-  const [preferences, setPreferences] = useState(null);
+  // 显示设置. They come with the sign-in state, before the pages ask for anything: a request sent
+  // after theirs would only be answered once all of theirs are.
+  const [preferences, setPreferences] = useState(builtInPreferences);
   // An expired session sends the user back to the login form instead of showing stale data.
   const handleUnauthorized = useCallback(() => setAuth((current) => ({ ...current, loading: false, configured: true, user: null, error: '' })), []);
 
@@ -132,6 +133,7 @@ function App() {
     setAuth((current) => ({ ...current, loading: true, error: '' }));
     try {
       const data = await requestJson('/auth/status');
+      if (data.preferences) setPreferences(readPreferences(data.preferences));
       setAuth({ loading: false, configured: data.configured, passkeys: Boolean(data.passkeys), user: data.user || null, error: '' });
     } catch (error) {
       setAuth((current) => ({ ...current, loading: false, error: error.message }));
@@ -183,23 +185,6 @@ function App() {
     return () => { cancelled = true; };
   }, [signedIn]);
 
-  useEffect(() => {
-    if (!signedIn) {
-      setPreferences(null);
-      return undefined;
-    }
-    let cancelled = false;
-    requestJson('/settings/preferences')
-      .then((data) => { if (!cancelled) setPreferences(readPreferences(data)); })
-      .catch((error) => {
-        if (cancelled) return;
-        if (error.status === 401) return handleUnauthorized();
-        setPreferences(builtInPreferences);
-        setNotice({ tone: 'error', text: `显示设置读取失败，暂时使用系统初始的子菜单和客户经理名单：${error.message}` });
-      });
-    return () => { cancelled = true; };
-  }, [signedIn, handleUnauthorized]);
-
   function openBackupSettings() {
     try { localStorage.setItem(settingsCategoryKey, 'backup'); } catch { /* The settings page then opens on its first category. */ }
     setOffsiteAlert('');
@@ -237,7 +222,7 @@ function App() {
     setTopPanel('group');
   }
 
-  const shownSection = operationsSection || preferences?.sections.find((item) => item.visible).key;
+  const shownSection = operationsSection || preferences.sections.find((item) => item.visible).key;
 
   function changeOperationsSection(section) {
     setGroupPanel(null);
@@ -413,10 +398,8 @@ function App() {
   }
 
   if (!auth.user) {
-    return <LoginView passkeys={auth.passkeys} onLogin={(user) => setAuth((current) => ({ ...current, loading: false, configured: true, user, error: '' }))} />;
+    return <LoginView passkeys={auth.passkeys} onLogin={loadAuthStatus} />;
   }
-
-  if (!preferences) return <AuthStatusView />;
 
   function renderView() {
     switch (activeView) {

@@ -30,6 +30,7 @@ import { createWarningsRouter } from './lib/warnings.js';
 import { createArrearsRouter } from './lib/arrears.js';
 import { createContractsRouter } from './lib/contracts.js';
 import { createKpiRouter } from './lib/kpi.js';
+import { createResultCache } from './lib/data-version.js';
 import { createPreferencesRouter } from './lib/preferences.js';
 import { createStrategicRouter } from './lib/strategic.js';
 import { createGroupsRouter, markStrategic } from './lib/groups.js';
@@ -159,7 +160,9 @@ app.use(express.json({ limit: '2mb' }));
 app.use(compressJson());
 
 app.get('/api/auth/status', (req, res) => {
-  res.json({ ...authStatus(), ...passkeyStatus(), user: currentUser(req) });
+  const user = currentUser(req);
+  // The 显示设置 come along, so a page knows what to show before it asks for its data.
+  res.json({ ...authStatus(), ...passkeyStatus(), user, ...(user && { preferences: preferencesRouter.read() }) });
 });
 
 app.post('/api/auth/setup', (req, res) => {
@@ -948,6 +951,8 @@ app.patch('/api/ledger/:id', (req, res) => {
   res.status(result.status).json(result.json);
 });
 
+const cachedResult = createResultCache(db);
+
 app.get('/api/options', (_req, res) => {
   const optionFields = {
     regions: 'region_name',
@@ -959,15 +964,16 @@ app.get('/api/options', (_req, res) => {
     bandwidths: 'bandwidth',
     zeroBillingOptions: 'is_zero_billing_recent_6m'
   };
-  const result = {};
-  for (const [key, column] of Object.entries(optionFields)) {
-    result[key] = db.prepare(
-      `SELECT DISTINCT ${column} AS value FROM leased_line
-       WHERE ${column} IS NOT NULL AND ${column} <> ''
-       ORDER BY ${column} LIMIT 200`
-    ).all().map((row) => row.value);
-  }
-  res.json(result);
+  res.json(cachedResult('options', () => {
+    // One pass for all eight lists; sorted by bytes, as SQLite sorts text.
+    const columns = Object.values(optionFields);
+    const found = columns.map(() => new Set());
+    for (const row of db.prepare(`SELECT DISTINCT ${columns.join(', ')} FROM leased_line`).iterate()) {
+      columns.forEach((column, index) => { if (row[column] !== null && row[column] !== '') found[index].add(row[column]); });
+    }
+    const sorted = (values) => [...values].map((value) => [value, Buffer.from(String(value))]).sort((x, y) => Buffer.compare(x[1], y[1])).slice(0, 200).map(([value]) => value);
+    return Object.fromEntries(Object.keys(optionFields).map((key, index) => [key, sorted(found[index])]));
+  }));
 });
 
 app.get('/api/manager-performance', (req, res) => {
@@ -1122,129 +1128,60 @@ app.get('/api/manager-performance/lines', (req, res) => {
   });
 });
 
-app.get('/api/stats', (req, res) => {
-  const { month, monthStart, nextMonthStart } = monthRange(req.query.month);
-  const currentPeriod = currentShanghaiPeriod();
-  const source = leasedLineSource(req.query);
-  const addedPlaceholders = addedStatuses.map(() => '?').join(', ');
-  const cancelledPlaceholders = cancelledStatuses.map(() => '?').join(', ');
-  const billablePlaceholders = billableStatuses.map(() => '?').join(', ');
-
-  const total = db.prepare(`SELECT COUNT(*) AS count FROM ${source}`).get().count;
-  // The same status test as the list a card opens (statFilter active / cancelled), so the number
-  // on a card is the number of lines it shows.
-  const active = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE COALESCE(product_status_name, ledger_status, '') = ?`
-  ).get(normalStatus).count;
-  const cancelled = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE COALESCE(product_status_name, ledger_status, '') IN (${cancelledPlaceholders})`
-  ).get(...cancelledStatuses).count;
-  const addedInMonth = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE start_time >= ? AND start_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${addedPlaceholders})`
-  ).get(monthStart, nextMonthStart, ...addedStatuses).count;
-  const cancelledInMonth = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE status_time >= ? AND status_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${cancelledPlaceholders})`
-  ).get(monthStart, nextMonthStart, ...cancelledStatuses).count;
-  const stoppedInMonth = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE status_time >= ? AND status_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') = ?`
-  ).get(monthStart, nextMonthStart, stoppedStatus).count;
-  const addedInCurrentYear = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE start_time >= ? AND start_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${addedPlaceholders})`
-  ).get(currentPeriod.yearStart, currentPeriod.nextYearStart, ...addedStatuses).count;
-  const cancelledInCurrentYear = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE status_time >= ? AND status_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${cancelledPlaceholders})`
-  ).get(currentPeriod.yearStart, currentPeriod.nextYearStart, ...cancelledStatuses).count;
-  const addedInCurrentQuarter = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE start_time >= ? AND start_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${addedPlaceholders})`
-  ).get(currentPeriod.quarterStart, currentPeriod.nextQuarterStart, ...addedStatuses).count;
-  const cancelledInCurrentQuarter = db.prepare(
-    `SELECT COUNT(*) AS count FROM ${source}
-     WHERE status_time >= ? AND status_time < ?
-       AND COALESCE(product_status_name, ledger_status, '') IN (${cancelledPlaceholders})`
-  ).get(currentPeriod.quarterStart, currentPeriod.nextQuarterStart, ...cancelledStatuses).count;
-  const expectedMonthlyBilling = db.prepare(
-    `SELECT COALESCE(SUM(
-       CASE
-         WHEN COALESCE(product_status_name, ledger_status, '') = ?
-           THEN CASE WHEN COALESCE(actual_monthly_fee, 0) > 0 THEN actual_monthly_fee ELSE COALESCE(package_fee, 0) END
-         WHEN COALESCE(product_status_name, ledger_status, '') IN (?, ?)
-           AND status_time >= ? AND status_time < ?
-           THEN CASE WHEN COALESCE(actual_monthly_fee, 0) > 0 THEN actual_monthly_fee ELSE COALESCE(package_fee, 0) END
-         ELSE 0
-       END
-     ), 0) AS amount
-     FROM ${source}
-     WHERE COALESCE(product_status_name, ledger_status, '') IN (${billablePlaceholders})`
-  ).get(normalStatus, stoppingStatus, stoppedStatus, monthStart, nextMonthStart, ...billableStatuses).amount;
-  const expectedOneTimeBilling = db.prepare(
-    `SELECT COALESCE(SUM(
-       CASE
-         WHEN start_time >= ? AND start_time < ?
-           AND (
-             COALESCE(product_status_name, ledger_status, '') = ?
-             OR (
-               COALESCE(product_status_name, ledger_status, '') IN (?, ?)
-               AND status_time >= ? AND status_time < ?
-             )
-           )
-           THEN COALESCE(one_time_fee, 0)
-         ELSE 0
-       END
-     ), 0) AS amount
-     FROM ${source}
-     WHERE COALESCE(product_status_name, ledger_status, '') IN (${billablePlaceholders})`
-  ).get(
-    monthStart,
-    nextMonthStart,
-    normalStatus,
-    stoppingStatus,
-    stoppedStatus,
-    monthStart,
-    nextMonthStart,
-    ...billableStatuses
-  ).amount;
-
+// The figures on the ledger page, counted in one pass over the lines. A card's number uses the
+// same status test as the list it opens (statFilter active / cancelled).
+function ledgerStats(query) {
+  const { month, monthStart, nextMonthStart } = monthRange(query.month);
+  const period = currentShanghaiPeriod();
+  const source = leasedLineSource(query);
+  const list = (values) => values.map(() => '?').join(', ');
+  const status = "COALESCE(product_status_name, ledger_status, '')";
+  const fee = 'CASE WHEN COALESCE(actual_monthly_fee, 0) > 0 THEN actual_monthly_fee ELSE COALESCE(package_fee, 0) END';
+  const count = (test) => `COALESCE(SUM(CASE WHEN ${test} THEN 1 ELSE 0 END), 0)`;
+  const params = [];
+  const use = (sql, ...values) => { params.push(...values); return sql; };
+  const between = (field, start, end) => use(`${field} >= ? AND ${field} < ?`, start, end);
+  const added = (start, end) => count(`${between('start_time', start, end)} AND ${use(`${status} IN (${list(addedStatuses)})`, ...addedStatuses)}`);
+  const cancelledIn = (start, end) => count(`${between('status_time', start, end)} AND ${use(`${status} IN (${list(cancelledStatuses)})`, ...cancelledStatuses)}`);
+  const inMonth = (field) => between(field, monthStart, nextMonthStart);
+  // Billed this month: in service, or being stopped or stopped in the month itself.
+  const billed = () => `(${use(`${status} = ?`, normalStatus)} OR (${use(`${status} IN (?, ?)`, stoppingStatus, stoppedStatus)} AND ${inMonth('status_time')}))`;
+  const columns = [
+    'COUNT(*) AS total',
+    `${count(use(`${status} = ?`, normalStatus))} AS active`,
+    `${count(use(`${status} IN (${list(cancelledStatuses)})`, ...cancelledStatuses))} AS cancelled`,
+    `${added(monthStart, nextMonthStart)} AS addedInMonth`,
+    `${cancelledIn(monthStart, nextMonthStart)} AS cancelledInMonth`,
+    `${count(`${inMonth('status_time')} AND ${use(`${status} = ?`, stoppedStatus)}`)} AS stoppedInMonth`,
+    `${added(period.yearStart, period.nextYearStart)} AS addedInCurrentYear`,
+    `${cancelledIn(period.yearStart, period.nextYearStart)} AS cancelledInCurrentYear`,
+    `${added(period.quarterStart, period.nextQuarterStart)} AS addedInCurrentQuarter`,
+    `${cancelledIn(period.quarterStart, period.nextQuarterStart)} AS cancelledInCurrentQuarter`,
+    `COALESCE(SUM(CASE WHEN ${billed()} THEN ${fee} ELSE 0 END), 0) AS expectedMonthlyBilling`,
+    `COALESCE(SUM(CASE WHEN ${inMonth('start_time')} AND ${billed()} THEN COALESCE(one_time_fee, 0) ELSE 0 END), 0) AS expectedOneTimeBilling`
+  ];
+  const figures = db.prepare(`SELECT ${columns.join(', ')} FROM ${source}`).get(...params);
   const byProduct = db.prepare(
     `SELECT COALESCE(product_name, '未填写') AS name, COUNT(*) AS count
      FROM ${source} GROUP BY COALESCE(product_name, '未填写')
      ORDER BY count DESC LIMIT 8`
   ).all();
-
-  res.json({
+  return {
     month,
-    kpiMode: isKpiMode(req.query),
+    kpiMode: isKpiMode(query),
     lastImportAt: lastImportAt(),
-    total,
-    active,
-    cancelled,
-    addedInMonth,
-    cancelledInMonth,
-    stoppedInMonth,
-    currentYear: currentPeriod.year,
-    currentQuarter: currentPeriod.quarter,
-    addedInCurrentYear,
-    cancelledInCurrentYear,
-    addedInCurrentQuarter,
-    cancelledInCurrentQuarter,
-    expectedMonthlyBilling,
-    expectedOneTimeBilling,
-    expectedTotalBilling: expectedMonthlyBilling + expectedOneTimeBilling,
+    currentYear: period.year,
+    currentQuarter: period.quarter,
+    ...figures,
+    expectedTotalBilling: figures.expectedMonthlyBilling + figures.expectedOneTimeBilling,
     byProduct
-  });
+  };
+}
+
+app.get('/api/stats', (req, res) => {
+  const { month } = monthRange(req.query.month);
+  const { year, quarter } = currentShanghaiPeriod();
+  res.json(cachedResult(`stats|${month}|${isKpiMode(req.query)}|${year}|${quarter}`, () => ledgerStats(req.query)));
 });
 
 const revenueRouter = createRevenueRouter({
@@ -1321,7 +1258,8 @@ app.use('/api/groups', createGroupsRouter({
 }));
 app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, arrears: arrearsRouter, zeroBilling: zeroBillingRouter, repairName: repairMojibake }));
 // After the group directory's own tables exist: its managers are among those to choose from.
-app.use('/api/settings/preferences', createPreferencesRouter({ db, currentUser }));
+const preferencesRouter = createPreferencesRouter({ db, currentUser });
+app.use('/api/settings/preferences', preferencesRouter);
 // 专线经营月报: one month as a Word report and an Excel workbook.
 app.use('/api/reports', createMonthlyReport({ db, leasedLineSource, kpi: kpiRouter, revenue: revenueRouter, strategic: strategicRouter, arrears: arrearsRouter }));
 

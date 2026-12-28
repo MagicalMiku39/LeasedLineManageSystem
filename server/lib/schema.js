@@ -79,6 +79,10 @@ ON leased_line(group_name, group_user_name, product_name, manager_name);
 CREATE INDEX IF NOT EXISTS idx_leased_line_status
 ON leased_line(product_status_name, ledger_status);
 
+-- Everything the figures on the ledger page are counted from, so they never read the wide rows.
+CREATE INDEX IF NOT EXISTS idx_leased_line_figures
+ON leased_line(product_name, product_status_name, ledger_status, start_time, status_time, actual_monthly_fee, package_fee, one_time_fee);
+
 CREATE TABLE IF NOT EXISTS import_batch (
   id TEXT PRIMARY KEY,
   file_name TEXT,
