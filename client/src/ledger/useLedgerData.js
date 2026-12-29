@@ -76,6 +76,11 @@ export function useLedger({ enabled, kpiMode, month, onUnauthorized }) {
       setPage(1);
       setFilters((current) => ({ ...current, [key]: value }));
     },
+    // From the search over every page: these words alone.
+    searchFor(keyword) {
+      setPage(1);
+      setFilters({ ...emptyFilters, keyword });
+    },
     clearFilters() {
       setPage(1);
       setFilters(emptyFilters);

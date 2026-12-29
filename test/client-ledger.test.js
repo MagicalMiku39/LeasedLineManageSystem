@@ -6,6 +6,7 @@ import { currentTasks, describeRequest, progressOf, trackRequest, wasAnswered } 
 import { forecastState, kpiManagerRows } from '../client/src/kpiRows.js';
 import { changeSummaryText, dataFreshness } from '../client/src/ledgerChanges.js';
 import { describeSource, isAlertEvent } from '../client/src/securityLog.js';
+import { formatRoute, historyStep, parseRoute, routeTitle } from '../client/src/route.js';
 import { defaultManagersLabel, operationsSections, orderSections, readPreferences } from '../client/src/preferences.js';
 import { advancedFilterKeys, defaultManagers, defaultVisibleColumns, emptyFilters, statusTone, tableColumns } from '../client/src/ledger/config.js';
 import {
@@ -83,6 +84,32 @@ test('the 运营中心 menu keeps the saved order, adds what is new at the end a
   assert.deepEqual(readPreferences({ defaultManagers: ['甲', '乙'] }).defaultManagers, ['甲', '乙']);
   assert.equal(defaultManagersLabel(['甲', '乙']), '指定2位客户经理');
   assert.deepEqual(kpiManagerRows([], [], ['甲']).map((row) => [row.manager_name, row.net]), [['甲', 0]]);
+});
+
+test('an address names the page, its sub-page and what is open over it, and reads back the same', () => {
+  const plain = { view: 'ledger', section: null, group: null, line: null, top: 'line' };
+  assert.deepEqual(parseRoute(''), plain);
+  assert.deepEqual(parseRoute('#/nowhere/else?line=abc'), plain);
+  assert.deepEqual(parseRoute('#/constructor'), plain);
+  assert.deepEqual(parseRoute('#/revenue/groups?group=0012'), { view: 'revenue', section: 'groups', group: '0012', line: null, top: 'group' });
+  assert.equal(parseRoute('#/operations/unknown').section, null);
+  for (const route of ['#/ledger', '#/groups/prospects?group=8800000010', '#/operations/kpi?group=1&line=7', '#/ledger?line=7&group=1', '#/settings/backup']) assert.equal(formatRoute(parseRoute(route)), route);
+  assert.equal(parseRoute('#/ledger?line=7&group=1').top, 'group');
+  assert.equal(routeTitle(parseRoute('#/operations/kpi')), 'KPI达成 · 运营中心 · 专线台账管理系统');
+  assert.equal(routeTitle(parseRoute('#/ledger')), '台账明细 · 专线台账管理系统');
+});
+
+test('后退 leaves a panel closed once it was closed, and pages stay one step each', () => {
+  const list = '#/groups', open = '#/groups?group=1';
+  assert.equal(historyStep(list, list), 'stay');
+  assert.equal(historyStep(list, '#/ledger'), 'push');
+  assert.equal(historyStep(list, open), 'push');
+  assert.equal(historyStep(open, list, list), 'back');
+  assert.equal(historyStep(open, list, undefined), 'replace');
+  assert.equal(historyStep(open, '#/groups?group=2', list), 'replace');
+  assert.equal(historyStep(open, '#/groups?group=1&line=5', list), 'push');
+  assert.equal(historyStep('#/groups?group=1&line=5', open, open), 'back');
+  assert.equal(historyStep(open, '#/ledger?group=1', list), 'push');
 });
 
 test('the import notice names only what changed, and pages say how current the data is', () => {

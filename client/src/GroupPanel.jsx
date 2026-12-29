@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { isAbort, requestJson } from './api.js';
 import { GroupedBars } from './charts.jsx';
+import CopyCode from './components/CopyCode.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import { useLeaving } from './components/motion.js';
 import { useReturnFocus } from './components/useReturnFocus.js';
@@ -284,7 +285,7 @@ function Panel({ target, leaving, covered, onTop, kpiMode, refreshToken, onClose
           {expanded ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}<span>{expanded ? '缩回' : '展开'}</span>
         </button>
         <div className="group-panel-title">
-          <p>{groupCode}</p>
+          <p><CopyCode always value={groupCode} label="集团编码" /></p>
           <h2>{name || (profile.loading || revenue.loading ? '正在读取…' : '未填写集团名称')}{group && <GroupBadges group={group} />}</h2>
           <p className="group-panel-facts">
             客户经理 {manager || '未知'}

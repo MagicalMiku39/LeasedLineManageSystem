@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckSquare, Columns3, Search, SlidersHorizontal } from 'lucide-react';
+import { CheckSquare, Columns3, Search, SlidersHorizontal, X } from 'lucide-react';
 import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
 import MultiSelectFilter from '../components/MultiSelectFilter.jsx';
 import { useDismiss } from '../components/useDismiss.js';
 import { emptyMark, money } from '../utils.js';
 import { readStoredJson, writeStoredJson } from './columnSettings.js';
-import { advancedFilterKeys, ledgerPageSize, statCards, strategicMarkStorageKey } from './config.js';
+import { advancedFilterKeys, ledgerPageSize, statCards, strategicMarkStorageKey, tableColumns } from './config.js';
 import LedgerTable from './LedgerTable.jsx';
 import { countActiveFilters } from './query.js';
 
@@ -183,8 +183,14 @@ export default function LedgerView({
   onBatchEdit,
   onOpenRow
 }) {
-  const advancedFilterCount = countActiveFilters(filters, advancedFilterKeys);
   const filtered = hasAnyFilter(filters);
+  // The lines whose reminder has come, with the date beside them whether or not its column is on.
+  const renewals = filters.statFilter === 'renewalDue';
+  // That one has a mark of its own in the row, so it is not counted a second time.
+  const advancedFilterCount = countActiveFilters(filters, advancedFilterKeys) - (renewals ? 1 : 0);
+  const shownColumns = renewals && !columns.isVisible('renewal_reminder_date')
+    ? [...columns.activeColumns.slice(0, 2), tableColumns.find((column) => column.key === 'renewal_reminder_date'), ...columns.activeColumns.slice(2)]
+    : columns.activeColumns;
   // Off unless this browser turned it on.
   const [markStrategic, setMarkStrategic] = useState(() => readStoredJson(window.localStorage, strategicMarkStorageKey) === true);
   const changeMark = (on) => {
@@ -220,6 +226,9 @@ export default function LedgerView({
           高级筛选
           {advancedFilterCount > 0 && <span className="count-badge">{advancedFilterCount}</span>}
         </button>
+        {renewals && (
+          <button type="button" className="filter-chip" title="取消这项筛选" onClick={() => onFilterChange('statFilter', '')}>续约提醒已到日期 <X size={14} aria-hidden="true" /></button>
+        )}
         <button type="button" onClick={onClearFilters} disabled={!filtered}>清空筛选</button>
         <div className="table-actions">
           <span className="table-count">{ledger.selectedIds.length > 0 ? `已选 ${ledger.selectedIds.length} 条` : `共 ${ledger.total} 条`}</span>
@@ -246,7 +255,7 @@ export default function LedgerView({
 
         <div className="table-scroll" aria-busy={ledger.loading}>
           <LedgerTable
-            columns={columns.activeColumns}
+            columns={shownColumns}
             rows={ledger.rows}
             sort={ledger.sort}
             onSort={ledger.toggleSort}
@@ -257,7 +266,7 @@ export default function LedgerView({
             onOpenRow={onOpenRow}
             markStrategic={marking}
             loading={ledger.loading && !ledger.loaded}
-            emptyText={filtered ? '没有符合当前筛选条件的专线' : '暂无数据，请先导入 Excel'}
+            emptyText={renewals ? '没有到日期的续约提醒' : filtered ? '没有符合当前筛选条件的专线' : '暂无数据，请先导入 Excel'}
           />
         </div>
 

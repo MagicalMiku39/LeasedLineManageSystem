@@ -780,7 +780,7 @@ function IssuedDialog({ issued, onClose }) {
   );
 }
 
-export default function Settings({ refreshToken, username, preferences, onPreferencesSaved, onDataRestored = () => {} }) {
+export default function Settings({ refreshToken, username, category: chosenCategory, onCategoryChange, preferences, onPreferencesSaved, onDataRestored = () => {} }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -792,7 +792,8 @@ export default function Settings({ refreshToken, username, preferences, onPrefer
   const [saved, setSaved] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState(null);
   const [revoking, setRevoking] = useState(false);
-  const [category, setCategory] = useState(savedCategory);
+  const [lastCategory] = useState(savedCategory);
+  const category = chosenCategory || lastCategory;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -891,7 +892,7 @@ export default function Settings({ refreshToken, username, preferences, onPrefer
   const current = settingsCategories.find((item) => item.key === category);
 
   function chooseCategory(key) {
-    setCategory(key);
+    onCategoryChange(key);
     try {
       localStorage.setItem(categoryStorageKey, key);
     } catch {

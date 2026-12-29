@@ -32,6 +32,7 @@ import { createContractsRouter } from './lib/contracts.js';
 import { createKpiRouter } from './lib/kpi.js';
 import { createResultCache } from './lib/data-version.js';
 import { createPreferencesRouter } from './lib/preferences.js';
+import { createSearchRouter } from './lib/search.js';
 import { createStrategicRouter } from './lib/strategic.js';
 import { createGroupsRouter, markStrategic } from './lib/groups.js';
 import { createShareService } from './lib/share.js';
@@ -489,6 +490,24 @@ export function parseMultiValue(value) {
   return String(value).split('|').map((item) => item.trim()).filter(Boolean);
 }
 
+// Lines in service whose 续约提醒日期 has come; `days` looks that far ahead. Clearing the date or
+// moving it on is what settles a reminder.
+function renewalDue(days = 0) {
+  const until = new Date(Date.now() + (8 * 60 + days * 24 * 60) * 60000).toISOString().slice(0, 10);
+  return {
+    sql: `renewal_reminder_date <> '' AND substr(renewal_reminder_date, 1, 10) <= ? AND COALESCE(product_status_name, ledger_status, '') IN (${billableStatuses.map(() => '?').join(', ')})`,
+    params: [until, ...billableStatuses]
+  };
+}
+
+// For the 待处理 list: how many are due, and how many more within the next 30 days.
+function renewalSummary(query) {
+  const source = leasedLineSource(query);
+  const count = (test) => db.prepare(`SELECT COUNT(*) AS count FROM ${source} WHERE ${test.sql}`).get(...test.params).count;
+  const due = count(renewalDue());
+  return { due, soon: count(renewalDue(30)) - due };
+}
+
 export function buildLedgerWhere(query) {
   const where = [];
   const params = [];
@@ -570,6 +589,10 @@ export function buildLedgerWhere(query) {
     } else if (query.statFilter === 'stoppedInMonth') {
       where.push('status_time >= ? AND status_time < ? AND COALESCE(product_status_name, ledger_status, \'\') = ?');
       params.push(monthStart, nextMonthStart, stoppedStatus);
+    } else if (query.statFilter === 'renewalDue') {
+      const due = renewalDue();
+      where.push(due.sql);
+      params.push(...due.params);
     }
   }
 
@@ -1256,7 +1279,8 @@ app.use('/api/groups', createGroupsRouter({
   arpu: (query) => revenueRouter.arpu(query),
   beforeReplace: (req, fileName) => backups.create('group-import', { detail: fileName, createdBy: currentUser(req)?.username || '' })
 }));
-app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, arrears: arrearsRouter, zeroBilling: zeroBillingRouter, repairName: repairMojibake }));
+app.use('/api/workbench', createWorkbenchRouter({ db, leasedLineSource, kpi: kpiRouter, strategic: strategicRouter, contracts: contractsRouter, arrears: arrearsRouter, zeroBilling: zeroBillingRouter, renewals: { summary: renewalSummary }, repairName: repairMojibake }));
+app.use('/api/search', createSearchRouter({ db }));
 // After the group directory's own tables exist: its managers are among those to choose from.
 const preferencesRouter = createPreferencesRouter({ db, currentUser });
 app.use('/api/settings/preferences', preferencesRouter);

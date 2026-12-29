@@ -133,7 +133,10 @@ export default function ContractLedger({ ref, refreshToken, focus, onOpenLine, o
     return () => controller.abort();
   }, [revision, refreshToken]);
 
-  useEffect(() => { if (focus?.view !== undefined) setView(focus.view); }, [focus]);
+  useEffect(() => {
+    if (focus?.view !== undefined) setView(focus.view);
+    if (focus?.open) setOpen({ id: focus.open, matching: false });
+  }, [focus]);
   useEffect(() => setShown(pageSize), [view, keyword, manager]);
 
   const data = state.data;

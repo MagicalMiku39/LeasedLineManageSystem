@@ -3,11 +3,13 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, FileSpreads
 import './revenue.css';
 import { requestJson } from './api.js';
 import { GroupedBars } from './charts.jsx';
+import CopyCode from './components/CopyCode.jsx';
 import DateInput from './components/DateInput.jsx';
 import { useOpenGroupMark } from './components/openGroup.js';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import { defaultManagersLabel, useDefaultManagers } from './preferences.js';
+import { revenueTabs } from './route.js';
 import { saveWorkbook } from './saveFile.js';
 
 const format = (value) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -248,7 +250,7 @@ export function GroupDetail({ data, month, onOpenLine, onRefresh }) {
     </section>
     <section className="rev-section"><div className="rev-section-heading"><h3>关联专线</h3><span className="rev-caption">当前台账 · {data.lines.length} 条</span></div>
       <DataTable rows={data.lines} rowKey="id" columns={[
-        { key: 'group_product_code', label: '集团产品编码', render: (row) => <button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button> },
+        { key: 'group_product_code', label: '集团产品编码', render: (row) => <CopyCode value={row.group_product_code} label="集团产品编码"><button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button></CopyCode> },
         { key: 'group_user_name', label: '专线名称' }, { key: 'product_name', label: '产品名称' }, { key: 'product_status_name', label: '状态' }, { key: 'bandwidth', label: '带宽' },
         { key: 'actual_monthly_fee', label: '实际月资费（含税）', numeric: true, render: (row) => format(row.actual_monthly_fee) },
         { key: 'package_fee', label: '活动套餐资费（含税）', numeric: true, render: (row) => format(row.package_fee) }, { key: 'contract_end_date', label: '合同结束' }
@@ -296,17 +298,12 @@ function AlertsView({ data, threshold, onThreshold, onOpen }) {
   </section>;
 }
 
-const views = [
-  { key: 'managers', label: '客户经理' },
-  { key: 'groups', label: '集团' },
-  { key: 'alerts', label: '收入异动' },
-  { key: 'history', label: '收入导入记录' }
-];
-
-export default function GroupRevenue({ ref, onExportReady, kpiMode, refreshToken, onOpenGroup }) {
+export default function GroupRevenue({ ref, onExportReady, kpiMode, refreshToken, view, onViewChange, onOpenGroup }) {
   const defaultManagers = useDefaultManagers();
   const [revision, setRevision] = useState(0), [month, setMonth] = useState(''), [selected, setSelected] = useState(null);
-  const [view, setView] = useState('managers'), [manager, setManager] = useState(null);
+  const [manager, setManager] = useState(null);
+  // A manager is only ever opened inside the group list; 后退 leaves both.
+  useEffect(() => { if (view !== 'groups') setManager(null); }, [view]);
   const [keyword, setKeyword] = useState(''), [filter, setFilter] = useState('all'), [importing, setImporting] = useState(false), [threshold, setThreshold] = useState(30);
   const [settingsOpen, setSettingsOpen] = useState(false), [tolerance, setTolerance] = useState('0.01'), [settingBusy, setSettingBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
   const defaultsApplied = useRef(false);
@@ -380,14 +377,14 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, refreshToken
   // A tab always leads to its own list, also from a manager opened inside another.
   function openView(next) {
     setManager(null);
-    setView(next);
+    onViewChange(next);
   }
   const hasMonths = Boolean(meta.data?.months.length);
   const side = <>
     <label className="rev-month">收入月份<select aria-label="收入月份" disabled={!hasMonths} value={month} onChange={(event) => { setMonth(event.target.value); setMessage(''); }}><option value="" disabled>暂无收入月份</option>{meta.data?.months.map((item) => <option key={item}>{item}</option>)}</select></label>
     <button type="button" className="icon-button" title="核对设置" aria-label="核对设置" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}><Settings2 size={16} /></button>
   </>;
-  return <PageFrame title="集团收入" tabs={<SubTabs label="集团收入" items={views} active={view} onChange={openView} />} side={side}><main className="revenue-page">
+  return <PageFrame title="集团收入" tabs={<SubTabs label="集团收入" items={revenueTabs} active={view} onChange={openView} />} side={side}><main className="revenue-page">
     {manager !== null && <div className="rev-breadcrumbs"><button onClick={() => openView('managers')}>收入总览</button><ChevronRight size={14} /><span>{managers.find((item) => item.id === manager)?.name || '集团列表'}</span></div>}
     {message && <div className="rev-success" role="status">{message}<button title="关闭提示" aria-label="关闭提示" onClick={() => setMessage('')}><X size={14} /></button></div>}
     {error && <Notice error>{error}</Notice>}
@@ -413,7 +410,7 @@ export default function GroupRevenue({ ref, onExportReady, kpiMode, refreshToken
         <section className="rev-section"><div className="rev-section-heading"><h3>{view === 'managers' ? '客户经理收入' : `${managers.find((item) => item.id === manager)?.name || '全部'}集团`} <span>{view === 'managers' ? data.managers.length : groups.length}</span></h3></div>
           {view === 'groups' && <div className="rev-group-filters"><label className="rev-search"><Search size={16} /><input aria-label="搜索集团" placeholder="集团名称或集团编码" value={keyword} onChange={(event) => setKeyword(event.target.value)} /></label><select aria-label="集团状态筛选" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">全部集团</option><option value="decline">收入下降</option><option value="unmatched">台账未匹配</option><option value="review">补录待复核</option></select></div>}
           {view === 'managers' ? <DataTable rows={data.managers} rowKey="id" initialSort="totalRevenue" columns={[
-            { key: 'name', label: '客户经理', render: (row) => <button className="rev-link rev-cell-stack" onClick={() => { setManager(row.id); setView('groups'); }}><strong>{row.name}</strong><small>{row.id}</small></button> },
+            { key: 'name', label: '客户经理', render: (row) => <button className="rev-link rev-cell-stack" onClick={() => { setManager(row.id); onViewChange('groups'); }}><strong>{row.name}</strong><small>{row.id}</small></button> },
             { key: 'groupCount', label: '集团数', numeric: true }, ...revenueColumns
           ]} empty="所选客户经理本月无报表记录" /> : <DataTable rows={groups} rowKey="groupCode" initialSort="totalRevenue" columns={[
             { key: 'groupName', label: '集团', render: (row) => <button className="rev-link rev-cell-stack rev-group-name" onClick={() => openGroup(row.groupCode)}><strong>{row.groupName || '未填写集团名称'}</strong><small>{row.groupCode}</small></button> },

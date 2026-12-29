@@ -1,12 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
+import CopyCode from '../components/CopyCode.jsx';
 import { fadeIn } from '../components/motion.js';
 import { displayMoney, displayValue, isBlank } from '../utils.js';
 import { statusTone } from './config.js';
+
+const codeColumns = { group_code: '集团编码', group_product_code: '集团产品编码' };
 
 function cellContent(column, row, strategic) {
   const value = column.render ? column.render(row) : row[column.key];
   if (strategic) return <span className="strategic-group"><span>{displayValue(value)}</span><em>战客</em></span>;
   if (column.key === 'ledger_status' && !isBlank(value)) return <span className={`status-dot ${statusTone(value)}`}>{value}</span>;
+  if (codeColumns[column.key]) return <CopyCode value={value} label={codeColumns[column.key]} />;
   return column.money ? displayMoney(value) : displayValue(value);
 }
 

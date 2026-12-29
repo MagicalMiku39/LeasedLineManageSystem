@@ -100,7 +100,7 @@ export function notFoundPage(path = '') {
 }
 
 // The addresses that are pages, and a 404 for every other one. The system itself is "/" only:
-// its sections are switched inside the page, not by address. Mounted after every API route.
+// its sections are named after the # in the address, which a browser keeps to itself. Mounted after every API route.
 export function createPageRoutes({ distDir, compress } = {}) {
   const router = express.Router();
   if (existsSync(distDir)) {

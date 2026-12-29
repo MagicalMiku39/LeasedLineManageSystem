@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from '../api.js';
+import CopyCode from '../components/CopyCode.jsx';
 import DateInput from '../components/DateInput.jsx';
 import { InlineError } from '../components/Feedback.jsx';
 import { useLeaving } from '../components/motion.js';
@@ -270,9 +271,9 @@ function LineDrawer({ record, leaving, covered, onTop, onClose, onSaved, onOpenG
         <div>
           <p>
             {record.group_code && onOpenGroup
-              ? <button type="button" className="group-link" title="查看集团档案" disabled={saving} onClick={() => onOpenGroup(record.group_code)}>{record.group_code} · 集团档案</button>
+              ? <CopyCode always value={record.group_code} label="集团编码"><button type="button" className="group-link" title="查看集团档案" disabled={saving} onClick={() => onOpenGroup(record.group_code)}>{record.group_code} · 集团档案</button></CopyCode>
               : record.group_code || '未填写集团编码'}
-            {' · '}{record.group_product_code || '未填写集团产品编码'}
+            {' · '}{record.group_product_code ? <CopyCode always value={record.group_product_code} label="集团产品编码" /> : '未填写集团产品编码'}
           </p>
           <h2>{record.group_user_name || record.product_name || '专线详情'}</h2>
         </div>

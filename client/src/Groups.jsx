@@ -7,6 +7,7 @@ import { useOpenGroupMark } from './components/openGroup.js';
 import PageFrame from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
 import Prospects from './Prospects.jsx';
+import { groupTabs } from './route.js';
 import { saveFromServer } from './saveFile.js';
 import { beijingTime } from './utils.js';
 import './operations.css';
@@ -25,7 +26,6 @@ const markFilters = [
   { key: 'unlisted', label: '未在全量清单中' }
 ];
 const levels = ['A', 'B', 'C', 'D'];
-const views = [{ key: 'all', label: '全部集团' }, { key: 'prospects', label: '潜客清单' }];
 const count = (value) => (value == null ? '—' : Number(value).toLocaleString('zh-CN'));
 const dataMonth = (value) => (/^\d{6}$/.test(value || '') ? `${value.slice(0, 4)}年${Number(value.slice(4))}月` : value || '');
 const revenue = (value) => (value == null ? '—' : Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
@@ -135,11 +135,10 @@ function ImportPanel({ onDone, onClose }) {
  * 集团: every group on the full group list together with every group the ledger has lines for.
  * A click on one opens the group panel.
  */
-export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onForecast }) {
+export default function Groups({ ref, tab, onTabChange, kpiMode, refreshToken, onOpenGroup, onForecast }) {
   const markOpen = useOpenGroupMark();
   const [revision, setRevision] = useState(0);
   // 全部集团, or the prospect list: groups with no line in service.
-  const [tab, setTab] = useState('all');
   const [prospectQuery, setProspectQuery] = useState('');
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
@@ -164,7 +163,7 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onFore
 
   useImperativeHandle(ref, () => ({
     refresh,
-    openImport: () => { setTab('all'); setImporting(true); },
+    openImport: () => { onTabChange('all'); setImporting(true); },
     exportData: () => {
       setExportError('');
       saveFromServer(tab === 'prospects' && prospectQuery ? `/groups/prospects/export?${prospectQuery}` : `/groups/export?${filterQuery}`, '集团清单.xlsx')
@@ -179,14 +178,14 @@ export default function Groups({ ref, kpiMode, refreshToken, onOpenGroup, onFore
   const pick = (setter) => (event) => { setter(event.target.value); setPage(1); };
   const failure = tab === 'all' ? list.error : '';
   function openView(next) {
-    setTab(next);
+    onTabChange(next);
     if (next === 'prospects') setImporting(false);
   }
 
   return (
     <PageFrame
       title="集团"
-      tabs={<SubTabs label="集团" items={views} active={tab} onChange={openView} />}
+      tabs={<SubTabs label="集团" items={groupTabs} active={tab} onChange={openView} />}
       side={imported && (
         <span className="subtle" title={`全量集团清单：${imported.file_name || '未命名'}，${count(imported.row_count)} 个集团`}>
           {imported.data_month ? `全量清单 ${dataMonth(imported.data_month)} · ` : '全量清单 '}{beijingTime(imported.imported_at)} 导入

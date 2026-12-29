@@ -372,6 +372,51 @@ test('display settings are shared, checked, and fall back when unset', async () 
   assert.equal(db.prepare('SELECT COUNT(*) AS c FROM app_preference').get().c, 0);
 });
 
+test('the search finds groups, lines and contracts by name or code, the exact code first', async () => {
+  const search = async (words) => (await request(`/api/search?q=${encodeURIComponent(words)}`)).json();
+  assert.equal((await fetch(`${baseUrl}/api/search?q=ab`)).status, 401);
+  const insert = db.prepare("INSERT INTO leased_line (group_code, group_name, group_product_code, group_user_name, product_status_name, ipv4_address, updated_at) VALUES (?, ?, ?, ?, '正常在用', ?, '2026-01-01')");
+  insert.run('FIND1', '查找集团100%', 'FINDP-10', '查找专线甲', '10.9.8.7');
+  insert.run('FIND1', '查找集团100%', 'FINDP-1', '查找专线乙', null);
+  db.prepare("INSERT INTO group_directory (group_code, group_name) VALUES ('FIND2', '查找集团乙'), ('FIND1', '清单里的名称')").run();
+  const contract = Number(db.prepare("INSERT INTO contract (serial_no, contract_no, contract_name, group_name, created_at, updated_at) VALUES ('FJA-1', 'FHB-1', '查找合同', '查找集团乙', '', '')").run().lastInsertRowid);
+
+  const byName = await search('查找');
+  assert.deepEqual(byName.groups.map((row) => row.code).sort(), ['FIND1', 'FIND2']);
+  assert.equal(byName.lines.length, 2);
+  assert.deepEqual(byName.contracts.map((row) => row.id), [contract]);
+  assert.deepEqual((await search('findp-1')).lines.map((row) => row.productCode), ['FINDP-1', 'FINDP-10']);
+  assert.deepEqual((await search('10.9.8')).lines.map((row) => row.productCode), ['FINDP-10']);
+  assert.deepEqual((await search('FHB-1')).contracts.map((row) => row.contractNo), ['FHB-1']);
+  // A percent sign is a percent sign, and a single character is too little to search for.
+  assert.deepEqual((await search('100%')).groups.map((row) => row.code), ['FIND1']);
+  assert.deepEqual((await search('%%')).groups, []);
+  assert.deepEqual(await search('查'), { words: '查', groups: [], lines: [], contracts: [] });
+  db.exec("DELETE FROM contract WHERE serial_no = 'FJA-1'; DELETE FROM group_directory WHERE group_code LIKE 'FIND%'; DELETE FROM leased_line WHERE group_code = 'FIND1'");
+});
+
+test('a renewal reminder is due from its date until the date is cleared or moved on', async () => {
+  const day = (offset) => new Date(Date.now() + (8 * 60 + offset * 24 * 60) * 60000).toISOString().slice(0, 10);
+  const insert = db.prepare("INSERT INTO leased_line (group_code, group_product_code, product_name, product_status_name, renewal_reminder_date, updated_at) VALUES ('RENEW', ?, ?, ?, ?, '2026-01-01')");
+  insert.run('RENEW-today', '互联网专线', '正常在用', day(0));
+  insert.run('RENEW-past', '互联网专线', '停机', day(-40));
+  insert.run('RENEW-soon', '互联网专线', '正常在用', day(20));
+  insert.run('RENEW-later', '互联网专线', '正常在用', day(31));
+  insert.run('RENEW-gone', '互联网专线', '正式销户', day(-1));
+  insert.run('RENEW-none', '互联网专线', '正常在用', '');
+  insert.run('RENEW-other', '其他产品', '正常在用', day(0));
+  const due = async (kpi) => (await (await request(`/api/ledger?kpiMode=${kpi}&statFilter=renewalDue&groupCode=RENEW&sortBy=group_product_code&sortDirection=asc`)).json()).rows.map((row) => row.group_product_code);
+  const summary = async (kpi) => (await (await request(`/api/workbench?kpiMode=${kpi}`)).json()).renewals;
+  assert.deepEqual(await due(1), ['RENEW-past', 'RENEW-today']);
+  assert.deepEqual(await due(0), ['RENEW-other', 'RENEW-past', 'RENEW-today']);
+  assert.deepEqual([await summary(1), await summary(0)], [{ due: 2, soon: 1 }, { due: 3, soon: 1 }]);
+  const { id } = db.prepare("SELECT id FROM leased_line WHERE group_product_code = 'RENEW-past'").get();
+  assert.equal((await request(`/api/ledger/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ renewal_reminder_date: '' }) })).status, 200);
+  assert.deepEqual(await due(1), ['RENEW-today']);
+  db.exec("DELETE FROM change_log WHERE leased_line_id IN (SELECT id FROM leased_line WHERE group_code = 'RENEW')");
+  db.exec("DELETE FROM leased_line WHERE group_code = 'RENEW'");
+});
+
 test('kept figures follow every change, also one written over another connection', async () => {
   const read = async (path) => (await request(path)).json();
   const seen = async () => {

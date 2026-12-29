@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react';
 import { ClipboardCheck, Search, X } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
+import CopyCode from './components/CopyCode.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import { PageSide } from './components/PageHead.jsx';
 import { saveWorkbook } from './saveFile.js';
@@ -133,7 +134,7 @@ export default function ZeroBilling({ ref, kpiMode, refreshToken, onOpenLine, on
             {rows.map((row) => (
               <tr key={row.id} className={row.result === 'normal' ? 'operations-ignored' : ''}>
                 <td className="operations-group-cell"><button type="button" className="operations-link" onClick={() => onOpenLine(row.id)}>{row.group_name || '查看专线'}</button><small>{row.group_code && onOpenGroup ? <button type="button" className="group-link" title="查看集团档案" onClick={() => onOpenGroup(row.group_code)}>{row.group_code} · 集团档案</button> : row.group_code || '—'}</small></td>
-                <td className="operations-stack-cell ext-wrap">{row.group_product_code || '—'}<small>{row.group_user_name || ''}</small></td>
+                <td className="operations-stack-cell ext-wrap"><CopyCode value={row.group_product_code} label="集团产品编码" /><small>{row.group_user_name || ''}</small></td>
                 <td>{row.product_name || '—'}</td>
                 <td>{row.manager_name || '—'}</td>
                 <td>{day(row.start_time)}</td>

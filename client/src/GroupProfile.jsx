@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { arpuNote, DataTable, Loader, Metric } from './GroupRevenue.jsx';
 import { GroupedBars } from './charts.jsx';
+import CopyCode from './components/CopyCode.jsx';
 import { confidenceName } from './kpiRows.js';
 import { changeFieldLabels, changeTypeLabel } from './ledgerChanges.js';
 import { saveWorkbook } from './saveFile.js';
@@ -103,7 +104,7 @@ export default function GroupProfile({ data, revenueState, onOpenLine }) {
               {products.length > 0 && <p><span>在用产品</span>{products.map((item) => <span key={item.name} className="group-tally">{item.name} <strong>{item.count}</strong></span>)}</p>}
             </div>
             <DataTable rows={rankedLines} rowKey="id" initialSort="kindRank" columns={[
-              { key: 'group_product_code', label: '集团产品编码', render: (row) => <button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button> },
+              { key: 'group_product_code', label: '集团产品编码', render: (row) => <CopyCode value={row.group_product_code} label="集团产品编码"><button className="rev-link" onClick={() => onOpenLine(row.id)}>{row.group_product_code || `记录 ${row.id}`}</button></CopyCode> },
               { key: 'kindRank', label: '类别', render: (row) => <span className={row.kind === 'active' ? 'rev-positive' : row.kind === 'cancelled' ? 'rev-negative' : ''}>{lineKinds[row.kind]}</span> },
               { key: 'group_user_name', label: '专线名称' },
               { key: 'product_name', label: '产品名称' },

@@ -10,6 +10,7 @@ import SubTabs from './components/SubTabs.jsx';
 import { AuthStatusView, LoginView, SetupView } from './components/AuthViews.jsx';
 import { NoticeBar } from './components/Feedback.jsx';
 import ProgressCard from './components/ProgressCard.jsx';
+import SearchPalette, { searchAllowed } from './components/SearchPalette.jsx';
 import Toast from './components/Toast.jsx';
 import ContractLedger from './ContractLedger.jsx';
 import ExtensionLedger from './ExtensionLedger.jsx';
@@ -27,6 +28,7 @@ import { useLedger, useLedgerOptions, useLedgerStats } from './ledger/useLedgerD
 import ManagerDashboard, { useManagerPerformance } from './ManagerDashboard.jsx';
 import Operations from './Operations.jsx';
 import { builtInPreferences, PreferencesContext, readPreferences } from './preferences.js';
+import { formatRoute, historyStep, parseRoute, routeTitle } from './route.js';
 import Settings from './Settings.jsx';
 import { changeSummaryText, dataFreshness } from './ledgerChanges.js';
 import { saveFromServer } from './saveFile.js';
@@ -34,7 +36,6 @@ import { alertSummaryText } from './securityLog.js';
 import { beijingMonth, beijingTime } from './utils.js';
 
 const securitySeenKey = 'ledger-security-seen';
-const settingsCategoryKey = 'ledger-settings-category';
 
 // 台账 under one menu: the ledger itself, its import history, and the extension-service projects.
 const ledgerSections = [
@@ -59,7 +60,9 @@ const refreshTitles = {
 function App() {
   const [auth, setAuth] = useState({ loading: true, configured: true, user: null, error: '' });
   const signedIn = Boolean(auth.user);
-  const [activeView, setActiveView] = useState('ledger');
+  // The page the address names, on the first visit and after a reload.
+  const [arrived] = useState(() => parseRoute(window.location.hash));
+  const [activeView, setActiveView] = useState(arrived.view);
   const [kpiMode, setKpiMode] = useState(true);
   const [month, setMonth] = useState(() => beijingMonth());
   const [notice, setNotice] = useState(null);
@@ -115,12 +118,19 @@ function App() {
   const [groupsRevision, setGroupsRevision] = useState(0);
   // The group shown in the side panel. A line opened from the panel lies on top of it, and the
   // other way round; `topPanel` says which was opened last.
-  const [groupPanel, setGroupPanel] = useState(null);
-  const [topPanel, setTopPanel] = useState('line');
+  const [groupPanel, setGroupPanel] = useState(() => (arrived.group ? { groupCode: arrived.group, revenueFirst: arrived.view === 'revenue' } : null));
+  const [topPanel, setTopPanel] = useState(arrived.top);
+  // A line the address names and that is still being read.
+  const [lineWanted, setLineWanted] = useState(arrived.line);
+  const [searching, setSearching] = useState(false);
   // A group handed from the prospect list to the KPI forecast form; a new object each time.
   const [kpiPrefill, setKpiPrefill] = useState(null);
   // Null is the first section the menu shows.
-  const [operationsSection, setOperationsSection] = useState(null);
+  const [operationsSection, setOperationsSection] = useState(arrived.view === 'operations' ? arrived.section : null);
+  const [groupsTab, setGroupsTab] = useState((arrived.view === 'groups' && arrived.section) || 'all');
+  const [revenueTab, setRevenueTab] = useState((arrived.view === 'revenue' && arrived.section) || 'managers');
+  // Null is the category the settings page was last left on.
+  const [settingsCategory, setSettingsCategory] = useState(arrived.view === 'settings' ? arrived.section : null);
   // The import batch a 导入概览 link points at, opened once.
   const [importsFocus, setImportsFocus] = useState(null);
   const [revenueRevision, setRevenueRevision] = useState(0);
@@ -133,7 +143,11 @@ function App() {
     setAuth((current) => ({ ...current, loading: true, error: '' }));
     try {
       const data = await requestJson('/auth/status');
-      if (data.preferences) setPreferences(readPreferences(data.preferences));
+      if (data.preferences) {
+        const read = readPreferences(data.preferences);
+        setPreferences(read);
+        setManagerSelection([...read.defaultManagers]);
+      }
       setAuth({ loading: false, configured: data.configured, passkeys: Boolean(data.passkeys), user: data.user || null, error: '' });
     } catch (error) {
       setAuth((current) => ({ ...current, loading: false, error: error.message }));
@@ -149,7 +163,9 @@ function App() {
       await requestJson('/auth/logout', jsonBody('POST', {}));
       setNotice(null);
       setSelected(null);
+      setLineWanted(null);
       setGroupPanel(null);
+      setSearching(false);
       // Read again: a passkey added while signed in makes the login page offer it first.
       await loadAuthStatus();
     } catch (error) {
@@ -186,9 +202,8 @@ function App() {
   }, [signedIn]);
 
   function openBackupSettings() {
-    try { localStorage.setItem(settingsCategoryKey, 'backup'); } catch { /* The settings page then opens on its first category. */ }
     setOffsiteAlert('');
-    selectView('settings');
+    selectView('settings', 'backup');
   }
 
   function dismissSecurityAlert() {
@@ -197,12 +212,11 @@ function App() {
   }
 
   function openSecurityLog() {
-    try { localStorage.setItem(settingsCategoryKey, 'log'); } catch { /* The settings page then opens on its first category. */ }
     dismissSecurityAlert();
-    selectView('settings');
+    selectView('settings', 'log');
   }
 
-  function selectView(view) {
+  function selectView(view, category = null) {
     // Every visit to the manager page starts from the default managers.
     if (view === 'managers' && activeView !== 'managers') setManagerSelection([...preferences.defaultManagers]);
     // A section hidden since, or opened by a link only, gives way to the first one on the menu.
@@ -211,6 +225,9 @@ function App() {
     setImportsFocus(null);
     setContractFocus(null);
     setGroupPanel(null);
+    setGroupsTab('all');
+    setRevenueTab('managers');
+    setSettingsCategory(category);
     setActiveView(view);
   }
 
@@ -228,6 +245,88 @@ function App() {
     setGroupPanel(null);
     setOperationsSection(section);
   }
+
+  // The address follows the page, and 后退 and 前进 bring the page back to an address.
+  const route = formatRoute({
+    view: activeView,
+    section: { operations: shownSection, groups: groupsTab === 'all' ? null : groupsTab, revenue: revenueTab === 'managers' ? null : revenueTab, settings: settingsCategory }[activeView],
+    group: groupPanel?.groupCode,
+    line: selected?.id ?? lineWanted,
+    top: topPanel
+  });
+  const steppingBack = useRef(false);
+  useEffect(() => {
+    if (!signedIn) return;
+    document.title = routeTitle(parseRoute(route));
+    if (steppingBack.current) return;
+    const { hash } = window.location;
+    if (!hash) {
+      window.history.replaceState(null, '', route);
+      return;
+    }
+    const cameFrom = window.history.state?.from;
+    // An address typed or shortened by hand is put in order without a step of its own.
+    // So is 运营中心 without its section, which stands for the first one on the menu.
+    const named = parseRoute(hash);
+    const tidy = hash !== route && (formatRoute(named) === route || (named.view === 'operations' && !named.section && activeView === 'operations'));
+    const step = tidy ? 'replace' : historyStep(hash, route, cameFrom);
+    if (step === 'push') window.history.pushState({ from: hash }, '', route);
+    else if (step === 'replace') window.history.replaceState({ from: cameFrom }, '', route);
+    else if (step === 'back') {
+      steppingBack.current = true;
+      window.history.back();
+    }
+  }, [route, signedIn]);
+
+  const showRoute = useRef(null);
+  showRoute.current = (next) => {
+    if (next.view !== activeView) {
+      if (next.view === 'managers') setManagerSelection([...preferences.defaultManagers]);
+      setImportsFocus(null);
+      setContractFocus(null);
+      setShowBatch(false);
+    }
+    setActiveView(next.view);
+    if (next.view === 'operations') setOperationsSection(next.section);
+    if (next.view === 'settings') setSettingsCategory(next.section);
+    setGroupsTab((next.view === 'groups' && next.section) || 'all');
+    setRevenueTab((next.view === 'revenue' && next.section) || 'managers');
+    if (next.group !== (groupPanel?.groupCode ?? null)) setGroupPanel(next.group ? { groupCode: next.group, revenueFirst: next.view === 'revenue' } : null);
+    if (next.line !== (selected?.id ?? null)) {
+      setSelected(null);
+      setLineWanted(next.line);
+    }
+    setTopPanel(next.top);
+  };
+  useEffect(() => {
+    const follow = () => {
+      steppingBack.current = false;
+      showRoute.current(parseRoute(window.location.hash));
+    };
+    window.addEventListener('popstate', follow);
+    return () => window.removeEventListener('popstate', follow);
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn || !lineWanted) return undefined;
+    let cancelled = false;
+    requestJson(`/ledger/${lineWanted}`)
+      .then((record) => { if (!cancelled) setSelected(record); })
+      .catch((error) => { if (!cancelled) setNotice({ tone: 'error', text: `专线详情读取失败：${error.message}` }); })
+      .finally(() => { if (!cancelled) setLineWanted(null); });
+    return () => { cancelled = true; };
+  }, [signedIn, lineWanted]);
+
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    function onKeyDown(event) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (searchAllowed()) setSearching(true);
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [signedIn]);
 
   function applyStat(statFilter) {
     setActiveView('ledger');
@@ -274,6 +373,7 @@ function App() {
   }
 
   async function openDetail(id) {
+    setLineWanted(null);
     try {
       setSelected(await requestJson(`/ledger/${id}`));
       setTopPanel('line');
@@ -341,10 +441,11 @@ function App() {
     : exportActions[activeView] || ledgerExport;
 
   // Links from the 导入概览 (and the import notice) to the page where each item is handled.
-  function navigate({ view, section, batchId, contracts }) {
+  function navigate({ view, section, batchId, contracts, contractId, stat }) {
     if (view === 'operations') setOperationsSection(section);
+    if (stat) ledger.applyStat(stat);
     setImportsFocus(view === 'imports' && batchId ? { batchId } : null);
-    setContractFocus(view === 'contracts' ? { view: contracts || '' } : null);
+    setContractFocus(view === 'contracts' ? { view: contracts || '', open: contractId } : null);
     setGroupPanel(null);
     setActiveView(view);
     window.scrollTo(0, 0);
@@ -424,11 +525,13 @@ function App() {
             onExportReady={setRevenueExportReady}
             kpiMode={kpiMode}
             refreshToken={revenueRevision}
+            view={revenueTab}
+            onViewChange={setRevenueTab}
             onOpenGroup={openGroup}
           />
         );
       case 'groups':
-        return <Groups ref={groupsActions} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenGroup={openGroup} onForecast={forecastForGroup} />;
+        return <Groups ref={groupsActions} tab={groupsTab} onTabChange={setGroupsTab} kpiMode={kpiMode} refreshToken={groupsRevision} onOpenGroup={openGroup} onForecast={forecastForGroup} />;
       case 'extensions':
         return <ExtensionLedger ref={extensionActions} refreshToken={importsRevision} />;
       case 'contracts':
@@ -440,6 +543,8 @@ function App() {
           <Settings
             refreshToken={settingsRevision}
             username={auth.user?.username}
+            category={settingsCategory}
+            onCategoryChange={setSettingsCategory}
             preferences={preferences}
             onPreferencesSaved={(data) => setPreferences(readPreferences(data))}
             onDataRestored={() => {
@@ -503,6 +608,7 @@ function App() {
       <AppHeader
         activeView={activeView}
         onSelectView={selectView}
+        onSearch={() => setSearching(true)}
         kpiMode={kpiMode}
         onKpiModeChange={changeKpiMode}
         importAction={importAction}
@@ -582,6 +688,15 @@ function App() {
         />
       )}
 
+      {searching && (
+        <SearchPalette
+          onClose={() => setSearching(false)}
+          onGroup={openGroup}
+          onLine={openDetail}
+          onContract={(contractId) => { setSelected(null); navigate({ view: 'contracts', contractId }); }}
+          onLedger={(words) => { setSelected(null); navigate({ view: 'ledger' }); ledger.searchFor(words); }}
+        />
+      )}
       <ProgressCard />
       <Toast toast={toast} />
     </div>

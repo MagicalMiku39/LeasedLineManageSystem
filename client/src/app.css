@@ -628,7 +628,7 @@ input[type="radio"]:checked::before {
 /* Under a finger: fields and buttons 44px high, and 36px for the small ones inside a table row,
    whose rows are higher than that. Words that only look like links keep their line. */
 @media (pointer: coarse) {
-  :is(main, .page-head, .drawer, .modal, .rev-import-panel, dialog) :is(button, select, .rev-upload, input:not([type="checkbox"], [type="radio"], [type="range"])):not(.rev-link, .group-link, .text-button, .operations-link, .sort-header, .section-grip, .icon-button, .rev-group-name, :is(.scope-actions, .rev-segment, .calendar, .panel-list, .segment-legend, .segment-bar, .sub-tabs, .settings-nav, .rev-breadcrumbs, .date-field, .search-box, .rev-search, .operations-search, .kpi-list-search, .contract-search, th) *) {
+  :is(main, .page-head, .drawer, .modal, .rev-import-panel, dialog) :is(button, select, .rev-upload, input:not([type="checkbox"], [type="radio"], [type="range"])):not(.rev-link, .group-link, .text-button, .operations-link, .sort-header, .section-grip, .icon-button, .copy-button, .rev-group-name, :is(.scope-actions, .rev-segment, .calendar, .panel-list, .segment-legend, .segment-bar, .sub-tabs, .settings-nav, .rev-breadcrumbs, .date-field, .search-box, .rev-search, .operations-search, .kpi-list-search, .contract-search, th) *) {
     min-height: 44px;
   }
 
@@ -646,7 +646,7 @@ input[type="radio"]:checked::before {
     min-height: 44px;
   }
 
-  td :is(button, select):not(.rev-link, .group-link, .text-button, .operations-link) {
+  td :is(button, select):not(.copy-button, .rev-link, .group-link, .text-button, .operations-link) {
     min-height: 36px;
   }
 }
@@ -907,6 +907,216 @@ body:has(.app) {
   line-height: 1.3;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.search-open kbd {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* The search over every page, above panels and drawers. */
+.search-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  padding: min(14vh, 120px) 16px 16px;
+  background: rgba(0, 0, 0, .24);
+  animation: appear .16s ease;
+}
+
+.search-palette {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-float);
+  font-size: 14px;
+  animation: dialog-in .2s var(--ease-out);
+}
+
+.search-palette-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 8px 8px 8px 16px;
+  color: var(--muted);
+}
+
+.search-palette-field input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  box-shadow: none;
+  outline: 0;
+}
+
+.search-palette-field button {
+  height: 32px;
+  padding: 0 12px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.search-results {
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
+
+.search-results > p {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.search-results h3 {
+  margin: 0;
+  padding: 12px 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.search-results [role="group"]:not(:first-of-type):last-child {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.search-results > [role="group"]:only-of-type {
+  padding-top: 8px;
+}
+
+.search-result {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.search-result[aria-selected="true"] {
+  background: var(--hover);
+}
+
+.search-result > svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.search-result > span:not(.status-dot) {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-result strong,
+.search-result small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-result strong {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.search-result small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.search-result .status-dot {
+  flex: none;
+}
+
+/* A code and the button that copies it. In a table the button lies in the gap after the code. */
+.copy-code {
+  position: relative;
+  white-space: nowrap;
+}
+
+.copy-code .copy-button {
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: -11px 0 0 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+}
+
+tr:hover .copy-code .copy-button,
+.copy-code .copy-button:is(:focus-visible, .done, .failed) {
+  opacity: 1;
+}
+
+.copy-code .copy-button:hover {
+  background: #e3e3e8;
+  color: var(--ink);
+}
+
+.copy-code .copy-button.done {
+  color: var(--green);
+}
+
+.copy-code .copy-button.failed {
+  color: var(--red);
+}
+
+.copy-code.always .copy-button {
+  position: static;
+  display: inline-flex;
+  margin: 0 0 0 2px;
+  opacity: 1;
+  vertical-align: -5px;
+}
+
+/* A finger has no pointer to rest on a row: the panels, where the button always shows, do it. */
+@media (hover: none) {
+  .copy-code:not(.always) .copy-button {
+    display: none;
+  }
+
+  .copy-code.always .copy-button {
+    width: 32px;
+    height: 32px;
+    vertical-align: -10px;
+  }
 }
 
 /* The marker lies under the words and slides to the menu that was picked. */
@@ -1823,6 +2033,11 @@ button.stat-cell:focus-visible {
 
 .toolbar .multi-select-actions button {
   height: 28px;
+}
+
+.toolbar > .filter-chip {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
 }
 
 .toolbar .table-actions {
@@ -3574,7 +3789,7 @@ button.segment {
   }
 
   .app-title {
-    flex: 1 0 calc(100% - 114px);
+    flex: 1 0 calc(100% - 152px);
   }
 
   .header-actions {

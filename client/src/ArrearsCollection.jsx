@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useMemo, useState } from 'react'
 import { BellOff, Check, Mail, MailPlus, Search } from 'lucide-react';
 import { isAbort, jsonBody, requestJson } from './api.js';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
+import CopyCode from './components/CopyCode.jsx';
 import { InlineError } from './components/Feedback.jsx';
 import { PageSide } from './components/PageHead.jsx';
 import { saveWorkbook } from './saveFile.js';
@@ -191,7 +192,7 @@ export default function ArrearsCollection({ ref, kpiMode, refreshToken, onOpenLi
               {rows.map((row) => (
                 <tr key={row.id} className={row.mark === 'ignore' ? 'operations-ignored' : ''}>
                   <td className="operations-group-cell"><button type="button" className="operations-link" onClick={() => onOpenLine(row.id)}>{row.group_name || '查看专线'}</button><small>{groupLink(row)}</small></td>
-                  <td className="operations-stack-cell">{row.group_product_code || '—'}<small>{row.group_product_account_id || '—'}</small></td>
+                  <td className="operations-stack-cell"><CopyCode value={row.group_product_code} label="集团产品编码" /><small>{row.group_product_account_id || '—'}</small></td>
                   <td className="operations-stack-cell">{row.product_name || '—'}<small className={row.status === '停机执行中' ? 'ext-missing' : undefined}>{row.status}</small></td>
                   <td>{row.manager_name || '—'}</td>
                   <td>{months(row)}</td>

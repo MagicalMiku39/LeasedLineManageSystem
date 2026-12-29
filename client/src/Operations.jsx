@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useImperativeHandle, useMemo, useState } 
 import { Bell, BellOff, Mail, MailPlus, Search } from 'lucide-react';
 import { SegmentBar, SegmentLegend } from './charts.jsx';
 import { isAbort, jsonBody, requestJson } from './api.js';
+import CopyCode from './components/CopyCode.jsx';
 import DateInput from './components/DateInput.jsx';
 import PageFrame, { PageSide } from './components/PageHead.jsx';
 import SubTabs from './components/SubTabs.jsx';
@@ -132,7 +133,7 @@ function ArrearsWarnings({ ref, kpiMode, refreshToken, onOpenLine, onOpenGroup }
     <div className="operations-table-wrap"><table className="warning-table"><thead><tr>{['集团', '集团产品编码 / 账户', '产品名称', '客户经理', '停机时长', '预警等级', '总欠费', '标注', '操作'].map((title) => <th key={title} className={title === '总欠费' ? 'num' : title === '操作' ? 'operations-actions-cell' : undefined}>{title}</th>)}</tr></thead>
       <tbody>{!loading && rows.map((row) => <tr key={row.id} className={row.mark === 'ignore' ? 'operations-ignored' : ''}>
         <td className="operations-group-cell"><button className="operations-link" onClick={() => onOpenLine(row.id)}>{row.group_name || '查看专线'}</button><small>{row.group_code && onOpenGroup ? <button type="button" className="group-link" title="查看集团档案" onClick={() => onOpenGroup(row.group_code)}>{row.group_code} · 集团档案</button> : row.group_code || '—'}</small></td>
-        <td className="operations-stack-cell">{row.group_product_code || '—'}<small>{row.group_product_account_id || '—'}</small></td><td>{row.product_name || '—'}</td><td>{row.manager_name || '—'}</td>
+        <td className="operations-stack-cell"><CopyCode value={row.group_product_code} label="集团产品编码" /><small>{row.group_product_account_id || '—'}</small></td><td>{row.product_name || '—'}</td><td>{row.manager_name || '—'}</td>
         <td className="operations-stack-cell"><span className={`operations-duration operations-level-${row.warning_level}`}>{row.stopped_days} 天</span><small>{row.status_time ? `${row.status_time.slice(0, 10)} 停机` : '停机时间 —'}</small></td><td><span className={`operations-risk operations-level-${row.warning_level}`} title={levels[row.warning_level]}>{levelShort[row.warning_level]}</span></td><td className="num">{money(row.total_arrears)}</td><td>{labels[row.mark]}</td>
         <td className="operations-actions-cell"><div className="operations-row-actions"><button title="发送欠费预警报告" aria-pressed={row.mark === 'remind'} disabled={saving !== null} onClick={() => { setNotice(''); setMailRow(row); }}><Bell size={15} />提醒</button><button title="忽略此条预警" aria-pressed={row.mark === 'ignore'} disabled={saving !== null} onClick={() => saveMark(row, 'ignore')}><BellOff size={15} />忽略</button>{row.mark !== 'unmarked' && <button disabled={saving !== null} onClick={() => saveMark(row, 'unmarked')}>重置</button>}</div></td>
       </tr>)}{(loading || !rows.length) && <tr><td colSpan="9" className="empty">{loading ? '正在加载预警…' : error ? '预警加载失败，请刷新重试' : '暂无符合条件的预警'}</td></tr>}</tbody>

@@ -239,6 +239,13 @@ export default function Workbench({ ref, kpiMode, refreshToken, onNavigate, onOp
                   onAction={() => onNavigate({ view: 'contracts', contracts: data.contracts.due ? 'due' : '' })}
                 />
                 <TodoRow
+                  title="续约提醒已到日期"
+                  count={data.renewals.due}
+                  detail={`专线详情里填的“续约提醒日期”${data.renewals.soon ? ` · 未来 30 天还有 ${data.renewals.soon} 条` : ''}`}
+                  action="去处理"
+                  onAction={() => onNavigate({ view: 'ledger', stat: 'renewalDue' })}
+                />
+                <TodoRow
                   title="这次导入后流失的战客集团"
                   count={lostCount}
                   detail={data.strategic.listed ? '已渗透变为已流失，明细见下方“战客异动”' : '还没有导入战客清单'}

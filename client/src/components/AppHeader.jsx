@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { ChevronDown, Download, LogOut, RefreshCw, Settings, Upload } from 'lucide-react';
+import { ChevronDown, Download, LogOut, RefreshCw, Search, Settings, Upload } from 'lucide-react';
 import { useSlidingMarker } from './motion.js';
 import { useDismiss } from './useDismiss.js';
 
@@ -11,6 +11,7 @@ export const views = [
   { key: 'revenue', label: '集团收入' },
   { key: 'operations', label: '运营中心' }
 ];
+const searchKeys = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘K' : 'Ctrl K';
 export const menuOf = { imports: 'ledger', contracts: 'ledger', extensions: 'ledger' };
 
 // "导出" with several choices: each item is { key, label, hint, run }.
@@ -65,6 +66,7 @@ function RefreshButton({ refreshing, title, onRefresh }) {
 export default function AppHeader({
   activeView,
   onSelectView,
+  onSearch,
   kpiMode,
   onKpiModeChange,
   importAction,
@@ -95,6 +97,9 @@ export default function AppHeader({
         ))}
       </nav>
       <div className="header-actions">
+        <button type="button" className="icon-action search-open" title={`搜索集团、专线或合同（${searchKeys}）`} aria-label="搜索" aria-haspopup="dialog" onClick={onSearch}>
+          <Search size={16} aria-hidden="true" /> <span className="action-label">搜索 <kbd>{searchKeys}</kbd></span>
+        </button>
         <label className={`kpi-mode-toggle${kpiMode ? ' active' : ''}`}>
           <span>KPI统计模式</span>
           <input type="checkbox" checked={kpiMode} onChange={(event) => onKpiModeChange(event.target.checked)} />
